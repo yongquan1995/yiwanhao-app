@@ -6,85 +6,226 @@
 <title>一碗好打卡</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
-  body { font-family: sans-serif; margin: 0; padding: 24px; text-align: center;
+  body { font-family: sans-serif; margin: 0; padding: 20px; text-align: center;
          background: var(--tg-theme-bg-color, #fff); color: var(--tg-theme-text-color, #000); }
-  h1 { font-size: 22px; }
-  .card { padding: 20px; border-radius: 12px; margin-top: 16px; line-height: 1.6;
+  h1 { font-size: 22px; margin: 8px 0; }
+  .card { padding: 16px; border-radius: 12px; margin-top: 14px; line-height: 1.6;
           background: var(--tg-theme-secondary-bg-color, #f2f2f2); }
   .err { color: #d33; }
-  button { width: 100%; margin-top: 16px; padding: 14px; font-size: 18px; border: none; border-radius: 10px;
+  .ok  { color: #1a9c4a; }
+  #status { font-size: 15px; opacity: .8; margin-top: 6px; }
+  .row { display: flex; gap: 12px; margin-top: 16px; }
+  button { width: 100%; padding: 16px; font-size: 18px; border: none; border-radius: 12px;
            background: var(--tg-theme-button-color, #2481cc); color: var(--tg-theme-button-text-color, #fff); }
-  .hidden { display: none; }
+  button:disabled { opacity: .45; }
+  #btnIn  { background: #1a9c4a; }
+  #btnOut { background: #e67e22; }
+  #btnHelp { background: #d33; margin-top: 16px; }
+  .hidden { display: none !important; }
 </style>
 </head>
 <body>
   <h1>一碗好 打卡</h1>
+  <div id="hello"></div>
+  <div id="status"></div>
+
   <div class="card" id="msg">载入中…</div>
-  <button id="btnPhone" class="hidden">📱 分享电话号码，完成绑定</button>
+
+  <button id="btnPhone" class="hidden" style="margin-top:16px">📱 分享电话号码，完成绑定</button>
+
+  <div class="row hidden" id="punchRow">
+    <button id="btnIn">上班</button>
+    <button id="btnOut">下班</button>
+  </div>
+
+  <button id="btnHelp" class="hidden">🆘 求助：请老板帮我处理</button>
 
 <script>
   // ===== 你的 GAS 后台网址 =====
   const API = 'https://script.google.com/macros/s/AKfycbyDB08UmP4D4Eo3iLTC2F6DGjksUxrDDoQSamZFzJrJtxrcXs7cq8lf5-9keIySjEzK-Q/exec';
 
-  const tg  = window.Telegram.WebApp;
+  const tg = window.Telegram.WebApp;
   tg.ready();
   tg.expand();
 
-  const msg = document.getElementById('msg');
-  const btn = document.getElementById('btnPhone');
+  const $ = function (id) { return document.getElementById(id); };
+  let helpAfter = 3;     // 失败几次出现求助（从设定分页读）
+  let failCount = 0;     // 连续失败次数
+  let lastType = '';     // 最后一次想打的卡（上班/下班）
+  let lastError = '';    // 最后一次失败原因
 
-  // 在画面上显示讯息（isErr = true 时变红色）
-  function show(text, isErr) {
-    msg.innerHTML = text;
-    msg.className = 'card' + (isErr ? ' err' : '');
+  // 防止名字等文字被当成网页程序码
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
   }
 
-  // 把请求送到 GAS 后台（每次都附上 Telegram 的登录资料）
+  function show(html, cls) {
+    $('msg').innerHTML = html;
+    $('msg').className = 'card' + (cls ? ' ' + cls : '');
+  }
+
+  function setBusy(busy) {
+    $('btnIn').disabled = busy;
+    $('btnOut').disabled = busy;
+  }
+
+  function setStatus(clockedIn, inTime) {
+    $('status').textContent = clockedIn ? '目前状态：已上班（' + inTime + ' 打卡）' : '目前状态：未上班';
+  }
+
+  // ----- 把请求送到 GAS 后台（25 秒没回应就算超时）-----
   async function callApi(action, extra) {
     const body = Object.assign({ action: action, initData: tg.initData }, extra || {});
-    const res = await fetch(API, { method: 'POST', body: JSON.stringify(body) });
-    return res.json();
+    const ctrl = new AbortController();
+    const timer = setTimeout(function () { ctrl.abort(); }, 25000);
+    try {
+      const res = await fetch(API, { method: 'POST', body: JSON.stringify(body), signal: ctrl.signal });
+      return await res.json();
+    } catch (e) {
+      throw new Error(e.name === 'AbortError' ? '网络超时，请检查网络后再试' : '网络连接失败，请检查网络后再试');
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
-  function welcome(r) {
-    show('你好，<b>' + r.name + '</b>！<br>身份：' + r.role + '<br><br>✅ 系统已认出你');
-    btn.classList.add('hidden');
+  // ----- 取得定位：先用 Telegram 的定位，不行再用手机浏览器的定位 -----
+  function getLocation() {
+    return new Promise(function (resolve, reject) {
+      const guard = setTimeout(function () { reject('定位超时，请到窗口或空旷的地方再试'); }, 20000);
+      const done = function (v) { clearTimeout(guard); resolve(v); };
+      const fail = function (r) { clearTimeout(guard); reject(r); };
+
+      function useBrowser() {
+        if (!navigator.geolocation) return fail('这部手机不支持定位');
+        navigator.geolocation.getCurrentPosition(
+          function (p) { done({ lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy }); },
+          function (err) {
+            if (err.code === 1) fail('没有定位权限，请在手机设定里允许 Telegram 使用位置');
+            else if (err.code === 3) fail('定位超时，请到窗口或空旷的地方再试');
+            else fail('定位失效，请打开手机的 GPS 定位');
+          },
+          { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+        );
+      }
+
+      const LM = tg.LocationManager;
+      if (!LM || !tg.isVersionAtLeast || !tg.isVersionAtLeast('8.0')) return useBrowser();
+
+      const go = function () {
+        if (!LM.isLocationAvailable) return useBrowser();
+        LM.getLocation(function (d) {
+          if (d) done({ lat: d.latitude, lng: d.longitude, acc: d.horizontal_accuracy });
+          else if (!LM.isAccessGranted) fail('你没有允许 App 使用位置，请允许后再试');
+          else fail('定位失效，请打开手机的 GPS 定位');
+        });
+      };
+      if (LM.isInited) go(); else LM.init(go);
+    });
   }
 
-  // 一打开 App 就执行：问后台「我是谁」
+  // ----- 失败处理：累计次数，够了就出现求助按钮 -----
+  function onFail(text) {
+    failCount++;
+    lastError = text;
+    show('❌ 打卡失败：' + esc(text) + '<br><small>（连续第 ' + failCount + ' 次）</small>', 'err');
+    if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('error');
+    if (failCount >= helpAfter) $('btnHelp').classList.remove('hidden');
+  }
+
+  // ----- 打卡 -----
+  async function punch(type) {
+    lastType = type;
+    setBusy(true);
+    show('📍 正在取得定位…');
+    let loc;
+    try {
+      loc = await getLocation();
+    } catch (reason) {
+      setBusy(false);
+      onFail(String(reason));
+      callApi('logfail', { type: type, reason: String(reason) }).catch(function () {});
+      return;
+    }
+
+    show('⏳ 正在' + type + '打卡…');
+    try {
+      const r = await callApi('punch', { type: type, loc: loc });
+      if (!r.ok) return onFail(r.error);
+      failCount = 0;
+      $('btnHelp').classList.add('hidden');
+      show('✅ ' + esc(r.msg), 'ok');
+      setStatus(r.clockedIn, r.inTime);
+      if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+    } catch (e) {
+      onFail(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // ----- 求助 -----
+  async function askHelp() {
+    $('btnHelp').disabled = true;
+    show('⏳ 正在通知老板…');
+    try {
+      const detail = '想打「' + (lastType || '?') + '」卡，连续失败 ' + failCount + ' 次。最后原因：' + lastError;
+      const r = await callApi('help', { detail: detail });
+      if (!r.ok) return show('❌ ' + esc(r.error), 'err');
+      show('📨 ' + esc(r.msg));
+      $('btnHelp').classList.add('hidden');
+      failCount = 0;
+    } catch (e) {
+      show('❌ 求助也送不出去：' + esc(e.message) + '<br>请直接打电话给老板', 'err');
+    } finally {
+      $('btnHelp').disabled = false;
+    }
+  }
+
+  // ----- 认人成功后显示打卡画面 -----
+  function enterApp(r) {
+    $('hello').innerHTML = '你好，<b>' + esc(r.name) + '</b>（' + esc(r.role) + '）';
+    helpAfter = r.helpAfter || 3;
+    setStatus(r.clockedIn, r.inTime);
+    $('btnPhone').classList.add('hidden');
+    $('punchRow').classList.remove('hidden');
+    show('请按下面的按钮打卡');
+  }
+
   async function start() {
     if (!tg.initData) {
-      show('请从 Telegram 的 @yiwanhao_Bot 打开这个 App', true);
+      show('请从 Telegram 的 @yiwanhao_Bot 打开这个 App', 'err');
       return;
     }
     try {
       const r = await callApi('whoami');
-      if (!r.ok) return show(r.error, true);
-      if (r.registered) return welcome(r);
+      if (!r.ok) return show(esc(r.error), 'err');
+      if (r.registered) return enterApp(r);
       show('第一次使用，请分享你的电话号码，让系统认出你。');
-      btn.classList.remove('hidden');
+      $('btnPhone').classList.remove('hidden');
     } catch (e) {
-      show('连不上后台，请检查网络后重新打开<br>（' + e.message + '）', true);
+      show('连不上后台：' + esc(e.message), 'err');
     }
   }
 
-  // 按「分享电话」按钮
-  btn.onclick = function () {
+  $('btnPhone').onclick = function () {
     tg.requestContact(async function (shared, data) {
-      if (!shared || !data || !data.response) {
-        show('你没有分享电话，绑定未完成。', true);
-        return;
-      }
+      if (!shared || !data || !data.response) return show('你没有分享电话，绑定未完成。', 'err');
       show('正在验证…');
       try {
         const r = await callApi('register', { contact: data.response });
-        if (!r.ok) return show(r.error, true);
-        welcome(r);
+        if (!r.ok) return show(esc(r.error), 'err');
+        enterApp(r);
       } catch (e) {
-        show('连不上后台，请再试一次<br>（' + e.message + '）', true);
+        show('连不上后台：' + esc(e.message), 'err');
       }
     });
   };
+
+  $('btnIn').onclick   = function () { punch('上班'); };
+  $('btnOut').onclick  = function () { punch('下班'); };
+  $('btnHelp').onclick = askHelp;
 
   start();
 </script>
