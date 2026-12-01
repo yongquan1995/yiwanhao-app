@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>一碗好打卡</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  body { font-family: sans-serif; margin: 0; padding: 24px; text-align: center;
+         background: var(--tg-theme-bg-color, #fff); color: var(--tg-theme-text-color, #000); }
+  h1 { font-size: 22px; }
+  .card { padding: 20px; border-radius: 12px; margin-top: 16px; line-height: 1.6;
+          background: var(--tg-theme-secondary-bg-color, #f2f2f2); }
+  .err { color: #d33; }
+  button { width: 100%; margin-top: 16px; padding: 14px; font-size: 18px; border: none; border-radius: 10px;
+           background: var(--tg-theme-button-color, #2481cc); color: var(--tg-theme-button-text-color, #fff); }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+  <h1>一碗好 打卡</h1>
+  <div class="card" id="msg">载入中…</div>
+  <button id="btnPhone" class="hidden">📱 分享电话号码，完成绑定</button>
+
+<script>
+  // ===== 你的 GAS 后台网址 =====
+  const API = 'https://script.google.com/macros/s/AKfycbyDB08UmP4D4Eo3iLTC2F6DGjksUxrDDoQSamZFzJrJtxrcXs7cq8lf5-9keIySjEzK-Q/exec';
+
+  const tg  = window.Telegram.WebApp;
+  tg.ready();
+  tg.expand();
+
+  const msg = document.getElementById('msg');
+  const btn = document.getElementById('btnPhone');
+
+  // 在画面上显示讯息（isErr = true 时变红色）
+  function show(text, isErr) {
+    msg.innerHTML = text;
+    msg.className = 'card' + (isErr ? ' err' : '');
+  }
+
+  // 把请求送到 GAS 后台（每次都附上 Telegram 的登录资料）
+  async function callApi(action, extra) {
+    const body = Object.assign({ action: action, initData: tg.initData }, extra || {});
+    const res = await fetch(API, { method: 'POST', body: JSON.stringify(body) });
+    return res.json();
+  }
+
+  function welcome(r) {
+    show('你好，<b>' + r.name + '</b>！<br>身份：' + r.role + '<br><br>✅ 系统已认出你');
+    btn.classList.add('hidden');
+  }
+
+  // 一打开 App 就执行：问后台「我是谁」
+  async function start() {
+    if (!tg.initData) {
+      show('请从 Telegram 的 @yiwanhao_Bot 打开这个 App', true);
+      return;
+    }
+    try {
+      const r = await callApi('whoami');
+      if (!r.ok) return show(r.error, true);
+      if (r.registered) return welcome(r);
+      show('第一次使用，请分享你的电话号码，让系统认出你。');
+      btn.classList.remove('hidden');
+    } catch (e) {
+      show('连不上后台，请检查网络后重新打开<br>（' + e.message + '）', true);
+    }
+  }
+
+  // 按「分享电话」按钮
+  btn.onclick = function () {
+    tg.requestContact(async function (shared, data) {
+      if (!shared || !data || !data.response) {
+        show('你没有分享电话，绑定未完成。', true);
+        return;
+      }
+      show('正在验证…');
+      try {
+        const r = await callApi('register', { contact: data.response });
+        if (!r.ok) return show(r.error, true);
+        welcome(r);
+      } catch (e) {
+        show('连不上后台，请再试一次<br>（' + e.message + '）', true);
+      }
+    });
+  };
+
+  start();
+</script>
+</body>
+</html>
