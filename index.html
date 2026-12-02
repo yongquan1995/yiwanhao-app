@@ -25,8 +25,9 @@
 
   /* ===== 区块标题 + 小按钮 ===== */
   .box { text-align: left; padding: 12px; }
-  .box h2 { font-size: 17px; margin: 0 0 8px; display: flex;
+  .box h2 { font-size: 17px; margin: 0; display: flex;
             justify-content: space-between; align-items: center; }
+  .box h2 + div { margin-top: 8px; }
   button.mini { width: auto; padding: 4px 12px; font-size: 13px; border-radius: 8px;
                 background: transparent; color: var(--tg-theme-link-color, #2481cc);
                 border: 1px solid currentColor; }
@@ -48,6 +49,8 @@
     width: 100%; box-sizing: border-box; padding: 10px; font-size: 16px; border-radius: 8px;
     border: 1px solid rgba(128,128,128,.4); font-family: inherit;
     background: var(--tg-theme-bg-color, #fff); color: var(--tg-theme-text-color, #000); }
+  .fld input[type="date"] { -webkit-appearance: none; appearance: none; display: block;
+                            min-width: 0; height: 44px; text-align: left; }
   .two { display: flex; gap: 10px; }
   .two .fld { flex: 1; min-width: 0; }
   #btnLeave { margin-top: 14px; background: #8e44ad; }
@@ -72,8 +75,8 @@
   <button id="btnHelp" class="hidden">🆘 求助：请老板帮我处理</button>
 
   <div class="card box hidden" id="shiftBox">
-    <h2>📅 我的班表（14 天）<button class="mini" id="btnShift">刷新</button></h2>
-    <div id="shiftList">载入中…</div>
+    <h2>📅 我的班表（14 天）<button class="mini" id="btnShift">打开</button></h2>
+    <div id="shiftList" class="hidden">载入中…</div>
   </div>
 
   <div class="card box hidden" id="leaveBox">
@@ -254,9 +257,14 @@
     }
   }
 
-  // ----- 我的班表（今天起 14 天）-----
+  // ----- 我的班表（今天起 14 天）：按「打开」才读，每次打开都读最新的 -----
+  function toggleShifts() {
+    const hide = $('shiftList').classList.toggle('hidden');
+    $('btnShift').textContent = hide ? '打开' : '收起';
+    if (!hide) loadShifts();
+  }
+
   async function loadShifts() {
-    $('shiftBox').classList.remove('hidden');
     $('shiftList').textContent = '载入中…';
     $('btnShift').disabled = true;
     try {
@@ -358,8 +366,8 @@
     $('btnPhone').classList.add('hidden');
     $('punchRow').classList.remove('hidden');
     show('请按下面的按钮打卡');
+    $('shiftBox').classList.remove('hidden');
     setupLeave(r);
-    loadShifts();
   }
 
   async function start() {
@@ -421,7 +429,7 @@
   $('btnIn').onclick    = function () { punch('上班'); };
   $('btnOut').onclick   = function () { punch('下班'); };
   $('btnHelp').onclick  = askHelp;
-  $('btnShift').onclick = loadShifts;
+  $('btnShift').onclick = toggleShifts;
   $('btnLeave').onclick = sendLeave;
 
   start();
