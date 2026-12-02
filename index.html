@@ -23,13 +23,15 @@
   #btnHelp { background: #d33; margin-top: 16px; }
   .hidden { display: none !important; }
 
+  /* ===== 区块标题 + 小按钮 ===== */
+  .box { text-align: left; padding: 12px; }
+  .box h2 { font-size: 17px; margin: 0 0 8px; display: flex;
+            justify-content: space-between; align-items: center; }
+  button.mini { width: auto; padding: 4px 12px; font-size: 13px; border-radius: 8px;
+                background: transparent; color: var(--tg-theme-link-color, #2481cc);
+                border: 1px solid currentColor; }
+
   /* ===== 我的班表 ===== */
-  #shiftBox { text-align: left; padding: 12px; }
-  #shiftBox h2 { font-size: 17px; margin: 0 0 8px; display: flex;
-                 justify-content: space-between; align-items: center; }
-  #btnShift { width: auto; padding: 4px 12px; font-size: 13px; border-radius: 8px;
-              background: transparent; color: var(--tg-theme-link-color, #2481cc);
-              border: 1px solid currentColor; }
   .srow { display: flex; align-items: center; padding: 8px 6px; font-size: 15px;
           border-bottom: 1px solid rgba(128,128,128,.2); }
   .srow:last-child { border-bottom: none; }
@@ -38,6 +40,19 @@
   .tag { min-width: 46px; text-align: center; padding: 2px 8px; border-radius: 6px;
          color: #333; margin-right: 10px; font-size: 14px; }
   .stime { opacity: .85; }
+
+  /* ===== 请假申请 ===== */
+  .fld { margin-top: 10px; }
+  .fld label { display: block; font-size: 14px; opacity: .8; margin-bottom: 4px; }
+  .fld select, .fld input, .fld textarea {
+    width: 100%; box-sizing: border-box; padding: 10px; font-size: 16px; border-radius: 8px;
+    border: 1px solid rgba(128,128,128,.4); font-family: inherit;
+    background: var(--tg-theme-bg-color, #fff); color: var(--tg-theme-text-color, #000); }
+  .two { display: flex; gap: 10px; }
+  .two .fld { flex: 1; min-width: 0; }
+  #btnLeave { margin-top: 14px; background: #8e44ad; }
+  #photoPreview { max-width: 100%; margin-top: 8px; border-radius: 8px; }
+  #leaveMsg { margin-top: 10px; font-size: 15px; }
 </style>
 </head>
 <body>
@@ -56,9 +71,38 @@
 
   <button id="btnHelp" class="hidden">🆘 求助：请老板帮我处理</button>
 
-  <div class="card hidden" id="shiftBox">
-    <h2>📅 我的班表（14 天）<button id="btnShift">刷新</button></h2>
+  <div class="card box hidden" id="shiftBox">
+    <h2>📅 我的班表（14 天）<button class="mini" id="btnShift">刷新</button></h2>
     <div id="shiftList">载入中…</div>
+  </div>
+
+  <div class="card box hidden" id="leaveBox">
+    <h2>📝 请假申请 <button class="mini" id="btnLeaveToggle">打开</button></h2>
+    <div id="leaveForm" class="hidden">
+      <div class="fld">
+        <label>假别</label>
+        <select id="lvKind">
+          <option value="年假">年假</option>
+          <option value="MC">MC 病假（要医生证明）</option>
+          <option value="无薪">无薪假</option>
+        </select>
+      </div>
+      <div class="two">
+        <div class="fld"><label>开始日期</label><input type="date" id="lvFrom"></div>
+        <div class="fld"><label>结束日期</label><input type="date" id="lvTo"></div>
+      </div>
+      <div class="fld">
+        <label>原因（可以不填）</label>
+        <textarea id="lvReason" rows="2" maxlength="200"></textarea>
+      </div>
+      <div class="fld hidden" id="lvPhotoFld">
+        <label>医生证明（MC）照片</label>
+        <input type="file" id="lvPhoto" accept="image/*">
+        <img id="photoPreview" class="hidden" alt="">
+      </div>
+      <button id="btnLeave">送出申请</button>
+      <div id="leaveMsg"></div>
+    </div>
   </div>
 
 <script>
@@ -74,6 +118,7 @@
   let failCount = 0;     // 连续失败次数
   let lastType = '';     // 最后一次想打的卡（上班/下班）
   let lastError = '';    // 最后一次失败原因
+  let photoData = '';    // 缩小后的病假单照片
 
   // 班表颜色（跟月班表一样）
   const TAG = { '早': '#fff2b3', '午': '#d4f4d4', '晚': '#cfe6fb', '临': '#e6d9fb',
@@ -101,11 +146,11 @@
     $('status').textContent = clockedIn ? '目前状态：已上班（' + inTime + ' 打卡）' : '目前状态：未上班';
   }
 
-  // ----- 把请求送到 GAS 后台（25 秒没回应就算超时）-----
-  async function callApi(action, extra) {
+  // ----- 把请求送到 GAS 后台（默认 25 秒没回应就算超时）-----
+  async function callApi(action, extra, waitMs) {
     const body = Object.assign({ action: action, initData: tg.initData }, extra || {});
     const ctrl = new AbortController();
-    const timer = setTimeout(function () { ctrl.abort(); }, 25000);
+    const timer = setTimeout(function () { ctrl.abort(); }, waitMs || 25000);
     try {
       const res = await fetch(API, { method: 'POST', body: JSON.stringify(body), signal: ctrl.signal });
       return await res.json();
@@ -232,6 +277,79 @@
     }
   }
 
+  // ----- 请假申请 -----
+  function pad(n) { return ('0' + n).slice(-2); }
+  function todayStr() {
+    const d = new Date();
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+  }
+
+  function leaveMsg(html, cls) {
+    $('leaveMsg').innerHTML = html;
+    $('leaveMsg').className = cls || '';
+  }
+
+  function setupLeave(r) {
+    if (r.type === '临时') {          // 临时工只能申请无薪假
+      Array.prototype.slice.call($('lvKind').options).forEach(function (o) {
+        if (o.value !== '无薪') o.remove();
+      });
+    }
+    $('lvFrom').value = todayStr();
+    $('lvTo').value = todayStr();
+    $('leaveBox').classList.remove('hidden');
+  }
+
+  // 照片缩小到最长 1280 像素，上传比较快
+  function shrinkImage(file) {
+    return new Promise(function (resolve, reject) {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = function () {
+        const max = 1280;
+        let w = img.width, h = img.height;
+        if (w > max || h > max) {
+          const k = max / Math.max(w, h);
+          w = Math.round(w * k); h = Math.round(h * k);
+        }
+        const c = document.createElement('canvas');
+        c.width = w; c.height = h;
+        c.getContext('2d').drawImage(img, 0, 0, w, h);
+        URL.revokeObjectURL(url);
+        resolve(c.toDataURL('image/jpeg', 0.75));
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); reject(); };
+      img.src = url;
+    });
+  }
+
+  async function sendLeave() {
+    const kind = $('lvKind').value, from = $('lvFrom').value, to = $('lvTo').value;
+    if (!from || !to) return leaveMsg('❌ 请选择开始和结束日期', 'err');
+    if (to < from)    return leaveMsg('❌ 结束日期不能早过开始日期', 'err');
+    if (kind === 'MC' && !photoData) return leaveMsg('❌ 病假一定要上传医生证明照片', 'err');
+
+    $('btnLeave').disabled = true;
+    leaveMsg('⏳ 正在送出…');
+    try {
+      const r = await callApi('leave', {
+        kind: kind, from: from, to: to, reason: $('lvReason').value,
+        photo: kind === 'MC' ? photoData : ''
+      }, 60000);
+      if (!r.ok) return leaveMsg('❌ ' + esc(r.error), 'err');
+      leaveMsg('✅ ' + esc(r.msg), 'ok');
+      $('lvReason').value = '';
+      $('lvPhoto').value = '';
+      photoData = '';
+      $('photoPreview').classList.add('hidden');
+      if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+    } catch (e) {
+      leaveMsg('❌ ' + esc(e.message), 'err');
+    } finally {
+      $('btnLeave').disabled = false;
+    }
+  }
+
   // ----- 认人成功后显示打卡画面 -----
   function enterApp(r) {
     $('hello').innerHTML = '你好，<b>' + esc(r.name) + '</b>（' + esc(r.role) + '）';
@@ -240,6 +358,7 @@
     $('btnPhone').classList.add('hidden');
     $('punchRow').classList.remove('hidden');
     show('请按下面的按钮打卡');
+    setupLeave(r);
     loadShifts();
   }
 
@@ -273,10 +392,37 @@
     });
   };
 
+  $('btnLeaveToggle').onclick = function () {
+    const hide = $('leaveForm').classList.toggle('hidden');
+    this.textContent = hide ? '打开' : '收起';
+  };
+  $('lvKind').onchange = function () {
+    $('lvPhotoFld').classList.toggle('hidden', this.value !== 'MC');
+  };
+  $('lvFrom').onchange = function () {
+    if (!$('lvTo').value || $('lvTo').value < this.value) $('lvTo').value = this.value;
+  };
+  $('lvPhoto').onchange = function () {
+    const f = this.files && this.files[0];
+    photoData = '';
+    $('photoPreview').classList.add('hidden');
+    if (!f) return;
+    leaveMsg('⏳ 正在处理照片…');
+    shrinkImage(f).then(function (d) {
+      photoData = d;
+      $('photoPreview').src = d;
+      $('photoPreview').classList.remove('hidden');
+      leaveMsg('');
+    }).catch(function () {
+      leaveMsg('❌ 照片读不到，请重新选一张', 'err');
+    });
+  };
+
   $('btnIn').onclick    = function () { punch('上班'); };
   $('btnOut').onclick   = function () { punch('下班'); };
   $('btnHelp').onclick  = askHelp;
   $('btnShift').onclick = loadShifts;
+  $('btnLeave').onclick = sendLeave;
 
   start();
 </script>
