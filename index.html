@@ -22,6 +22,22 @@
   #btnOut { background: #e67e22; }
   #btnHelp { background: #d33; margin-top: 16px; }
   .hidden { display: none !important; }
+
+  /* ===== 我的班表 ===== */
+  #shiftBox { text-align: left; padding: 12px; }
+  #shiftBox h2 { font-size: 17px; margin: 0 0 8px; display: flex;
+                 justify-content: space-between; align-items: center; }
+  #btnShift { width: auto; padding: 4px 12px; font-size: 13px; border-radius: 8px;
+              background: transparent; color: var(--tg-theme-link-color, #2481cc);
+              border: 1px solid currentColor; }
+  .srow { display: flex; align-items: center; padding: 8px 6px; font-size: 15px;
+          border-bottom: 1px solid rgba(128,128,128,.2); }
+  .srow:last-child { border-bottom: none; }
+  .srow.today { background: rgba(36,129,204,.15); border-radius: 8px; font-weight: bold; }
+  .sdate { width: 84px; }
+  .tag { min-width: 46px; text-align: center; padding: 2px 8px; border-radius: 6px;
+         color: #333; margin-right: 10px; font-size: 14px; }
+  .stime { opacity: .85; }
 </style>
 </head>
 <body>
@@ -40,6 +56,11 @@
 
   <button id="btnHelp" class="hidden">🆘 求助：请老板帮我处理</button>
 
+  <div class="card hidden" id="shiftBox">
+    <h2>📅 我的班表（14 天）<button id="btnShift">刷新</button></h2>
+    <div id="shiftList">载入中…</div>
+  </div>
+
 <script>
   // ===== 你的 GAS 后台网址 =====
   const API = 'https://script.google.com/macros/s/AKfycbyDB08UmP4D4Eo3iLTC2F6DGjksUxrDDoQSamZFzJrJtxrcXs7cq8lf5-9keIySjEzK-Q/exec';
@@ -53,6 +74,11 @@
   let failCount = 0;     // 连续失败次数
   let lastType = '';     // 最后一次想打的卡（上班/下班）
   let lastError = '';    // 最后一次失败原因
+
+  // 班表颜色（跟月班表一样）
+  const TAG = { '早': '#fff2b3', '午': '#d4f4d4', '晚': '#cfe6fb', '临': '#e6d9fb',
+                'off': '#e4e4e4', 'wfh': '#c9f1ef', '年假': '#fbd3dc', 'MC': '#fbd3dc',
+                '无薪': '#fbd3dc', '特别': '#ffd9b0' };
 
   // 防止名字等文字被当成网页程序码
   function esc(s) {
@@ -183,6 +209,29 @@
     }
   }
 
+  // ----- 我的班表（今天起 14 天）-----
+  async function loadShifts() {
+    $('shiftBox').classList.remove('hidden');
+    $('shiftList').textContent = '载入中…';
+    $('btnShift').disabled = true;
+    try {
+      const r = await callApi('myshifts');
+      if (!r.ok) { $('shiftList').textContent = r.error; return; }
+      $('shiftList').innerHTML = r.days.map(function (x) {
+        const bg = TAG[x.code] || '#eeeeee';
+        return '<div class="srow' + (x.today ? ' today' : '') + '">' +
+               '<span class="sdate">' + esc(x.date) + '（' + esc(x.wk) + '）</span>' +
+               '<span class="tag" style="background:' + bg + '">' + esc(x.code) + '</span>' +
+               '<span class="stime">' + esc(x.time) + (x.today ? '　← 今天' : '') + '</span>' +
+               '</div>';
+      }).join('');
+    } catch (e) {
+      $('shiftList').textContent = '读不到班表：' + e.message;
+    } finally {
+      $('btnShift').disabled = false;
+    }
+  }
+
   // ----- 认人成功后显示打卡画面 -----
   function enterApp(r) {
     $('hello').innerHTML = '你好，<b>' + esc(r.name) + '</b>（' + esc(r.role) + '）';
@@ -191,6 +240,7 @@
     $('btnPhone').classList.add('hidden');
     $('punchRow').classList.remove('hidden');
     show('请按下面的按钮打卡');
+    loadShifts();
   }
 
   async function start() {
@@ -223,9 +273,10 @@
     });
   };
 
-  $('btnIn').onclick   = function () { punch('上班'); };
-  $('btnOut').onclick  = function () { punch('下班'); };
-  $('btnHelp').onclick = askHelp;
+  $('btnIn').onclick    = function () { punch('上班'); };
+  $('btnOut').onclick   = function () { punch('下班'); };
+  $('btnHelp').onclick  = askHelp;
+  $('btnShift').onclick = loadShifts;
 
   start();
 </script>
