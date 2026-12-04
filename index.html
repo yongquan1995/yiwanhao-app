@@ -51,6 +51,26 @@
   #fxHint { font-size: 13px; opacity: .75; margin-top: 4px; }
   #fixMsg { margin-top: 10px; font-size: 15px; }
 
+  /* ===== 老板：全部人 ===== */
+  .tabs { display: flex; gap: 6px; margin-top: 8px; }
+  button.tab { padding: 8px; font-size: 15px; border-radius: 8px; background: transparent;
+               color: inherit; border: 1px solid rgba(128,128,128,.4); }
+  button.tab.on { background: var(--tg-theme-button-color, #2481cc);
+                  color: var(--tg-theme-button-text-color, #fff); border-color: transparent; }
+  .trow { display: flex; align-items: center; gap: 8px; padding: 8px 4px; font-size: 14px;
+          border-bottom: 1px solid rgba(128,128,128,.2); }
+  .trow:last-child { border-bottom: none; }
+  .tname { width: 84px; flex-shrink: 0; font-weight: bold; }
+  .tmid { flex: 1; min-width: 0; line-height: 1.45; }
+  .tsmall { font-size: 12px; opacity: .75; }
+  .tlink { color: var(--tg-theme-link-color, #2481cc); text-decoration: underline; }
+  .st { padding: 2px 8px; border-radius: 6px; font-size: 13px; color: #333; white-space: nowrap; }
+  .st.on { background: #c9f1c9; }  .st.miss { background: #fbc4c4; }
+  .st.wait { background: #e4e4e4; }  .st.done { background: #cfe6fb; }  .st.rest { background: #f0f0f0; }
+  .mnav { display: flex; justify-content: space-between; align-items: center; margin: 10px 0 4px; font-weight: bold; }
+  .tsum { font-size: 13px; opacity: .8; margin: 8px 0 2px; }
+  .red { color: #d33; font-weight: bold; }
+
   /* ===== 我的班表 ===== */
   .srow { display: flex; align-items: center; padding: 8px 6px; font-size: 15px;
           border-bottom: 1px solid rgba(128,128,128,.2); }
@@ -132,6 +152,18 @@
       </div>
       <button id="btnFixGo">补卡</button>
       <div id="fixMsg"></div>
+    </div>
+  </div>
+
+  <div class="card box hidden" id="teamBox">
+    <h2>👥 全部人 <button class="mini" id="btnTeam">打开</button></h2>
+    <div id="teamWrap" class="hidden">
+      <div class="tabs">
+        <button class="tab on" data-v="today">今天</button>
+        <button class="tab" data-v="month">本月</button>
+        <button class="tab" data-v="leave">假期</button>
+      </div>
+      <div id="teamList">载入中…</div>
     </div>
   </div>
 
@@ -617,6 +649,125 @@
     }
   }
 
+  // ----- 老板：看全部人（今天 / 本月 / 假期 / 某人每天）-----
+  let teamView = 'today';
+  let teamYm = '';
+
+  function thisYm() {
+    const d = new Date();
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1);
+  }
+
+  function ymShift(ym, k) {
+    const d = new Date(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)) - 1 + k, 1);
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1);
+  }
+
+  function toggleTeam() {
+    const hide = $('teamWrap').classList.toggle('hidden');
+    $('btnTeam').textContent = hide ? '打开' : '收起';
+    if (!hide) loadTeam(teamView);
+  }
+
+  async function loadTeam(view, extra) {
+    teamView = view === 'person' ? 'month' : view;
+    Array.prototype.forEach.call(document.querySelectorAll('#teamWrap .tab'), function (b) {
+      b.classList.toggle('on', b.dataset.v === teamView);
+    });
+    $('teamList').textContent = '载入中…';
+    try {
+      const r = await callApi('team', Object.assign({ view: view, ym: teamYm || thisYm() }, extra || {}), 60000);
+      if (!r.ok) { $('teamList').textContent = r.error; return; }
+      if (view === 'today') renderToday(r);
+      else if (view === 'month') renderMonth(r);
+      else if (view === 'leave') renderTeamLeave(r);
+      else renderPerson(r);
+    } catch (e) {
+      $('teamList').textContent = '读不到资料：' + e.message;
+    }
+  }
+
+  function nameCell(name) {
+    return '<span class="tname tlink" data-p="' + esc(name) + '">' + esc(name) + '</span>';
+  }
+
+  function renderToday(r) {
+    const cnt = {};
+    r.list.forEach(function (x) { cnt[x.cls] = (cnt[x.cls] || 0) + 1; });
+    let h = '<div class="tsum">' + esc(r.date) + ' ' + esc(r.time) + '　上班中 ' + (cnt.on || 0) +
+            '　还没来 ' + (cnt.miss || 0) + '　已下班 ' + (cnt.done || 0) + '</div>';
+    h += r.list.map(function (x) {
+      return '<div class="trow">' + nameCell(x.name) +
+             '<span class="tmid">' + esc(x.shift) +
+             (x.detail ? '<br><span class="tsmall">' + esc(x.detail) + '</span>' : '') + '</span>' +
+             '<span class="st ' + x.cls + '">' + esc(x.state) + '</span></div>';
+    }).join('');
+    $('teamList').innerHTML = h;
+  }
+
+  function renderMonth(r) {
+    teamYm = r.ym;
+    let h = '<div class="mnav">' +
+            '<button class="mini" data-ym="' + ymShift(r.ym, -1) + '">‹ 上个月</button>' +
+            '<span>' + esc(r.ym) + '</span>' +
+            '<button class="mini" data-ym="' + ymShift(r.ym, 1) + '">下个月 ›</button></div>' +
+            '<div class="tsum">点名字看他每天的打卡记录</div>';
+    h += r.list.map(function (x) {
+      return '<div class="trow">' + nameCell(x.name) + '<span class="tmid">' +
+             '上班 ' + x.days + ' 天' + (x.absent ? '　<span class="red">缺勤 ' + x.absent + ' 天</span>' : '') +
+             (x.miss ? '　<span class="red">漏打下班卡 ' + x.miss + '</span>' : '') +
+             '<br><span class="tsmall">' +
+             (x.late ? '<span class="red">迟到 ' + x.late + ' 次（' + x.lateMin + ' 分）</span>' : '迟到 0') + '　' +
+             (x.early ? '<span class="red">早退 ' + x.early + ' 次（' + x.earlyMin + ' 分）</span>' : '早退 0') +
+             '<br>加班：排班 ' + x.plan + ' 分、已批准 ' + x.otOk + ' 分' +
+             (x.otWait ? '、待批准 ' + x.otWait + ' 分' : '') +
+             '</span></span></div>';
+    }).join('');
+    $('teamList').innerHTML = h;
+  }
+
+  function renderTeamLeave(r) {
+    let h = '<div class="tsum">' + r.year + ' 年剩余假期</div>';
+    h += r.list.map(function (x) {
+      const mid = x.temp ? '临时工（没有年假、病假）' :
+        '年假 剩 <b>' + x.alLeft + '</b> / 共 ' + x.alTotal + (x.alPending ? '（待批准 ' + x.alPending + '）' : '') +
+        '<br>病假 剩 <b>' + x.mcLeft + '</b> / 共 ' + x.mcTotal;
+      return '<div class="trow">' + nameCell(x.name) + '<span class="tmid">' + mid +
+             (x.unpaid ? '<br><span class="tsmall">无薪假已用 ' + x.unpaid + ' 天</span>' : '') +
+             '</span></div>';
+    }).join('');
+    $('teamList').innerHTML = h;
+  }
+
+  function renderPerson(r) {
+    let h = '<div class="mnav"><button class="mini" data-back="1">‹ 返回</button>' +
+            '<span>' + esc(r.name) + '　' + esc(r.ym) + '</span><span></span></div>';
+    if (!r.days.length) h += '<div class="lnote">这个月还没有资料</div>';
+    h += r.days.map(function (x) {
+      let mid = '<span class="tag" style="background:' + (TAG[x.code] || '#eeeeee') + '">' +
+                esc(x.code || '未排') + '</span>' + esc(x.time);
+      if (x.absent) mid += '<br><span class="red">缺勤（没有打卡）</span>';
+      x.recs.forEach(function (c) {
+        mid += '<br>🕒 ' + esc(c.time) +
+               (c.late > 0 ? '　<span class="red">迟到 ' + c.late + '</span>' : '') +
+               (c.early > 0 ? '　<span class="red">早退 ' + c.early + '</span>' : '') +
+               (c.extra > 0 ? '　加班 ' + c.extra + '（' + esc(c.st || '?') + '）' : '') +
+               (c.note ? '<br><span class="tsmall">' + esc(c.note) + '</span>' : '');
+      });
+      return '<div class="trow"><span class="tname">' + esc(x.date) + '（' + esc(x.wk) + '）</span>' +
+             '<span class="tmid">' + mid + '</span></div>';
+    }).join('');
+    $('teamList').innerHTML = h;
+  }
+
+  function teamClick(ev) {
+    const n = ev.target.closest('[data-p]');
+    if (n) { loadTeam('person', { name: n.dataset.p }); return; }
+    const y = ev.target.closest('[data-ym]');
+    if (y) { teamYm = y.dataset.ym; loadTeam('month'); return; }
+    if (ev.target.closest('[data-back]')) loadTeam('month');
+  }
+
   // ----- 请假申请 -----
   function pad(n) { return ('0' + n).slice(-2); }
   function todayStr() {
@@ -708,6 +859,7 @@
       $('fxDate').value = todayStr();
       $('fxTime').value = nowTime();
       loadFix();
+      $('teamBox').classList.remove('hidden');
     }
     $('myLeaveBox').classList.remove('hidden');
     setupLeave(r);
@@ -785,6 +937,11 @@
   $('alertList').onclick  = alertClick;
   $('fxName').onchange    = function () { fixHint(true); };
   $('btnFixGo').onclick   = sendFix;
+  $('btnTeam').onclick    = toggleTeam;
+  $('teamList').onclick   = teamClick;
+  Array.prototype.forEach.call(document.querySelectorAll('#teamWrap .tab'), function (b) {
+    b.onclick = function () { loadTeam(b.dataset.v); };
+  });
   $('btnLeave').onclick   = sendLeave;
 
   start();
