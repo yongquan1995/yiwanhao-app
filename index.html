@@ -355,10 +355,11 @@
       let h = '<div class="tsmall">花了 ' + ((Date.now() - t0) / 1000).toFixed(1) + ' 秒</div>';
       res.forEach(function (x, i) {
         h += '<div class="pitem"><b>' + names[i] + '</b>：';
-        if (x.ok) {
-          + c.dist + '</b> 米（精准度 ±' + c.acc + ' 米）' + (c.ok ? ' ✅' : ' ❌') +
+              if (x.ok) {
+          const c = r.list.filter(function (y) { return y.src === x.ok.src; })[0];
+          h += '离「' + esc(c.store) + '」<b>' + c.dist + '</b> 米（精准度 ±' + c.acc + ' 米）' + (c.ok ? ' ✅' : ' ❌') +
                '<br><a href="#" data-map="' + c.lat + ',' + c.lng + '">🗺 在地图上看这个位置</a>';
-        } else {
+        } else { 
           h += '<span class="err">拿不到' + (x.err ? '：' + esc(x.err) : '（这个 Telegram 版本没有）') + '</span>';
         }
         h += '</div>';
