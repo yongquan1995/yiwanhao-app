@@ -42,6 +42,17 @@
          color: #333; margin-right: 10px; font-size: 14px; }
   .stime { opacity: .85; }
 
+  /* ===== 我的假期 ===== */
+  .lgrid { display: flex; gap: 10px; }
+  .lcell { flex: 1; border-radius: 10px; padding: 10px 6px; text-align: center; color: #333; }
+  .ltitle { font-size: 13px; }
+  .lbig { font-size: 30px; font-weight: bold; line-height: 1.3; }
+  .lbig small { font-size: 14px; font-weight: normal; }
+  .lsmall { font-size: 12px; opacity: .8; line-height: 1.4; }
+  .lnote { font-size: 13px; opacity: .75; margin-top: 8px; }
+  .lsub { font-weight: bold; font-size: 15px; margin: 14px 0 2px; }
+  .hdate { width: 130px; }
+
   /* ===== 请假申请 ===== */
   .fld { margin-top: 10px; }
   .fld label { display: block; font-size: 14px; opacity: .8; margin-bottom: 4px; }
@@ -77,6 +88,11 @@
   <div class="card box hidden" id="shiftBox">
     <h2>📅 我的班表（14 天）<button class="mini" id="btnShift">打开</button></h2>
     <div id="shiftList" class="hidden">载入中…</div>
+  </div>
+
+  <div class="card box hidden" id="myLeaveBox">
+    <h2>🌴 我的假期 <button class="mini" id="btnMyLeave">打开</button></h2>
+    <div id="myLeaveList" class="hidden">载入中…</div>
   </div>
 
   <div class="card box hidden" id="leaveBox">
@@ -285,6 +301,60 @@
     }
   }
 
+  // ----- 我的假期：剩余年假 / 病假 + 接下来的公共假期 -----
+  function toggleMyLeave() {
+    const hide = $('myLeaveList').classList.toggle('hidden');
+    $('btnMyLeave').textContent = hide ? '打开' : '收起';
+    if (!hide) loadMyLeave();
+  }
+
+  function lcell(title, big, small, bg) {
+    return '<div class="lcell" style="background:' + bg + '">' +
+           '<div class="ltitle">' + esc(title) + '</div>' +
+           '<div class="lbig">' + esc(big) + ' <small>天</small></div>' +
+           '<div class="lsmall">' + small + '</div></div>';
+  }
+
+  async function loadMyLeave() {
+    $('myLeaveList').textContent = '载入中…';
+    $('btnMyLeave').disabled = true;
+    try {
+      const r = await callApi('myleave');
+      if (!r.ok) { $('myLeaveList').textContent = r.error; return; }
+      let h = '';
+      if (r.temp) {
+        h += '<div class="lnote">临时工没有年假和病假。</div>';
+      } else {
+        h += '<div class="lgrid">' +
+          lcell(r.year + ' 年假剩余', r.al.left,
+                '共 ' + r.al.total + ' 天' + (r.al.ph ? '（含公假补 ' + r.al.ph + '）' : '') +
+                '<br>已用 ' + r.al.used + (r.al.pending ? '，待批准 ' + r.al.pending : ''), '#fff2b3') +
+          lcell(r.year + ' 病假剩余', r.mc.left,
+                '共 ' + r.mc.total + ' 天' +
+                '<br>已用 ' + r.mc.used + (r.mc.pending ? '，待批准 ' + r.mc.pending : ''), '#fbd3dc') +
+          '</div>';
+        if (r.note && r.note.indexOf('⚠️') < 0) h += '<div class="lnote">' + esc(r.note) + '</div>';
+        h += '<div class="lnote">年假每年 1/1 重新计算，用不完不能带到明年。</div>';
+      }
+      if (r.unpaid) h += '<div class="lnote">无薪假已用 ' + esc(r.unpaid) + ' 天</div>';
+
+      h += '<div class="lsub">🎉 接下来的公共假期</div>';
+      if (!r.holidays.length) {
+        h += '<div class="lnote">还没有资料</div>';
+      } else {
+        h += r.holidays.map(function (x) {
+          return '<div class="srow"><span class="hdate">' + esc(x.date) + '（' + esc(x.wk) + '）</span>' +
+                 '<span>' + esc(x.name) + '</span></div>';
+        }).join('');
+      }
+      $('myLeaveList').innerHTML = h;
+    } catch (e) {
+      $('myLeaveList').textContent = '读不到假期资料：' + e.message;
+    } finally {
+      $('btnMyLeave').disabled = false;
+    }
+  }
+
   // ----- 请假申请 -----
   function pad(n) { return ('0' + n).slice(-2); }
   function todayStr() {
@@ -335,6 +405,7 @@
     const kind = $('lvKind').value, from = $('lvFrom').value, to = $('lvTo').value;
     if (!from || !to) return leaveMsg('❌ 请选择开始和结束日期', 'err');
     if (to < from)    return leaveMsg('❌ 结束日期不能早过开始日期', 'err');
+    if (from.slice(0, 4) !== to.slice(0, 4)) return leaveMsg('❌ 不能跨年申请，请分两次申请', 'err');
     if (kind === 'MC' && !photoData) return leaveMsg('❌ 病假一定要上传医生证明照片', 'err');
 
     $('btnLeave').disabled = true;
@@ -351,6 +422,7 @@
       photoData = '';
       $('photoPreview').classList.add('hidden');
       if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+      if (!$('myLeaveList').classList.contains('hidden')) loadMyLeave();   // 我的假期有打开就顺便更新
     } catch (e) {
       leaveMsg('❌ ' + esc(e.message), 'err');
     } finally {
@@ -367,6 +439,7 @@
     $('punchRow').classList.remove('hidden');
     show('请按下面的按钮打卡');
     $('shiftBox').classList.remove('hidden');
+    $('myLeaveBox').classList.remove('hidden');
     setupLeave(r);
   }
 
@@ -426,11 +499,12 @@
     });
   };
 
-  $('btnIn').onclick    = function () { punch('上班'); };
-  $('btnOut').onclick   = function () { punch('下班'); };
-  $('btnHelp').onclick  = askHelp;
-  $('btnShift').onclick = toggleShifts;
-  $('btnLeave').onclick = sendLeave;
+  $('btnIn').onclick      = function () { punch('上班'); };
+  $('btnOut').onclick     = function () { punch('下班'); };
+  $('btnHelp').onclick    = askHelp;
+  $('btnShift').onclick   = toggleShifts;
+  $('btnMyLeave').onclick = toggleMyLeave;
+  $('btnLeave').onclick   = sendLeave;
 
   start();
 </script>
