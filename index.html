@@ -46,6 +46,10 @@
   .pbtns button { padding: 10px; font-size: 16px; }
   button.yes { background: #1a9c4a; }
   button.no  { background: #d33; }
+  button.gray { background: #888; }
+  #btnFixGo { margin-top: 14px; background: #e67e22; }
+  #fxHint { font-size: 13px; opacity: .75; margin-top: 4px; }
+  #fixMsg { margin-top: 10px; font-size: 15px; }
 
   /* ===== 我的班表 ===== */
   .srow { display: flex; align-items: center; padding: 8px 6px; font-size: 15px;
@@ -75,7 +79,7 @@
     width: 100%; box-sizing: border-box; padding: 10px; font-size: 16px; border-radius: 8px;
     border: 1px solid rgba(128,128,128,.4); font-family: inherit;
     background: var(--tg-theme-bg-color, #fff); color: var(--tg-theme-text-color, #000); }
-  .fld input[type="date"] { -webkit-appearance: none; appearance: none; display: block;
+  .fld input[type="date"], .fld input[type="time"] { -webkit-appearance: none; appearance: none; display: block;
                             min-width: 0; height: 44px; text-align: left; }
   .two { display: flex; gap: 10px; }
   .two .fld { flex: 1; min-width: 0; }
@@ -104,6 +108,31 @@
     <h2><span>👑 待批准 <span id="bossCount" class="badge hidden"></span></span>
         <button class="mini" id="btnBoss">打开</button></h2>
     <div id="bossList" class="hidden">载入中…</div>
+  </div>
+
+  <div class="card box hidden" id="fixBox">
+    <h2><span>🛠 求助 / 补打卡 <span id="fixCount" class="badge hidden"></span></span>
+        <button class="mini" id="btnFix">打开</button></h2>
+    <div id="fixWrap" class="hidden">
+      <div class="psub">⚠️ 待处理</div>
+      <div id="alertList">载入中…</div>
+      <div class="psub">✍️ 补打卡</div>
+      <div class="fld">
+        <label>员工</label>
+        <select id="fxName"><option value="">（请选择）</option></select>
+        <div id="fxHint"></div>
+      </div>
+      <div class="fld">
+        <label>补哪一个卡</label>
+        <select id="fxType"><option value="上班">上班</option><option value="下班">下班</option></select>
+      </div>
+      <div class="two">
+        <div class="fld"><label>日期</label><input type="date" id="fxDate"></div>
+        <div class="fld"><label>时间</label><input type="time" id="fxTime"></div>
+      </div>
+      <button id="btnFixGo">补卡</button>
+      <div id="fixMsg"></div>
+    </div>
   </div>
 
   <div class="card box hidden" id="shiftBox">
@@ -471,6 +500,123 @@
     }
   }
 
+  // ----- 老板：求助 / 补打卡 -----
+  let fixStaff = [];
+
+  function toggleFix() {
+    const hide = $('fixWrap').classList.toggle('hidden');
+    $('btnFix').textContent = hide ? '打开' : '收起';
+    if (!hide) loadFix();
+  }
+
+  function setFixCount(n) {
+    $('fixCount').textContent = n;
+    $('fixCount').classList.toggle('hidden', !(n > 0));
+  }
+
+  function fixMsg(html, cls) {
+    $('fixMsg').innerHTML = html;
+    $('fixMsg').className = cls || '';
+  }
+
+  function nowTime() {
+    const d = new Date();
+    return pad(d.getHours()) + ':' + pad(d.getMinutes());
+  }
+
+  // 选了员工 → 显示他现在是不是上班中；setType = 顺便自动选上班 / 下班
+  function fixHint(setType) {
+    const name = $('fxName').value;
+    let s = null;
+    fixStaff.forEach(function (x) { if (x.name === name) s = x; });
+    if (!s) { $('fxHint').textContent = ''; return; }
+    if (setType) $('fxType').value = s.open ? '下班' : '上班';
+    $('fxHint').textContent = s.open ? '目前状态：' + s.open + ' 上班，还没下班' : '目前状态：没有上班中的记录';
+  }
+
+  async function loadFix() {
+    $('alertList').textContent = '载入中…';
+    $('btnFix').disabled = true;
+    try {
+      const r = await callApi('helplist');
+      if (!r.ok) { $('alertList').textContent = r.error; return; }
+      setFixCount(r.alerts.length);
+
+      fixStaff = r.staff;
+      const cur = $('fxName').value;
+      $('fxName').innerHTML = '<option value="">（请选择）</option>' + r.staff.map(function (s) {
+        return '<option value="' + esc(s.name) + '">' + esc(s.name) + (s.open ? '（上班中）' : '') + '</option>';
+      }).join('');
+      $('fxName').value = cur;
+      fixHint(false);
+
+      if (!r.alerts.length) {
+        $('alertList').innerHTML = '<div class="lnote">没有待处理的事情 👍</div>';
+        return;
+      }
+      $('alertList').innerHTML = r.alerts.map(function (x) {
+        const help = x.type === '打卡求助' && x.name;
+        return '<div class="pitem">' +
+               '<div class="ptitle">' + esc(x.name || '（不明）') + '　' + esc(x.type) + '</div>' +
+               '<div class="pinfo">' + esc(x.detail) + '<br><small>' + esc(x.time) + '</small></div>' +
+               '<div class="pbtns">' +
+               (help ? '<button class="yes" data-fill="' + esc(x.name) + '">✍️ 帮他补卡</button>' : '') +
+               '<button class="gray" data-done="' + x.row + '" data-id="' + x.id + '">✅ 已处理</button>' +
+               '</div></div>';
+      }).join('');
+    } catch (e) {
+      $('alertList').textContent = '读不到资料：' + e.message;
+    } finally {
+      $('btnFix').disabled = false;
+    }
+  }
+
+  async function alertClick(ev) {
+    const f = ev.target.closest('button[data-fill]');
+    if (f) {
+      $('fxName').value = f.dataset.fill;
+      fixHint(true);
+      $('fxName').scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+    const b = ev.target.closest('button[data-done]');
+    if (!b) return;
+    const item = b.closest('.pitem');
+    b.disabled = true;
+    try {
+      const r = await callApi('alertdone', { row: Number(b.dataset.done), id: Number(b.dataset.id) });
+      if (!r.ok) throw new Error(r.error);
+      item.innerHTML = '<div class="ok">' + esc(r.msg) + '</div>';
+      setFixCount(Number($('fixCount').textContent) - 1);
+    } catch (e) {
+      b.disabled = false;
+      item.insertAdjacentHTML('beforeend', '<div class="err">❌ ' + esc(e.message) + '</div>');
+    }
+  }
+
+  async function sendFix() {
+    const name = $('fxName').value, type = $('fxType').value;
+    const date = $('fxDate').value, time = $('fxTime').value;
+    if (!name) return fixMsg('❌ 请选择员工', 'err');
+    if (!date || !time) return fixMsg('❌ 请选择日期和时间', 'err');
+    const sure = await askYes('确定帮 ' + name + ' 补「' + type + '」卡：' + date + ' ' + time + '？');
+    if (!sure) return;
+
+    $('btnFixGo').disabled = true;
+    fixMsg('⏳ 正在补卡…');
+    try {
+      const r = await callApi('fixpunch', { name: name, type: type, date: date, time: time }, 60000);
+      if (!r.ok) return fixMsg('❌ ' + esc(r.error), 'err');
+      fixMsg('✅ ' + esc(r.msg), 'ok');
+      if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+      loadFix();        // 重新读：求助会消失、上班中的状态会更新
+    } catch (e) {
+      fixMsg('❌ ' + esc(e.message), 'err');
+    } finally {
+      $('btnFixGo').disabled = false;
+    }
+  }
+
   // ----- 请假申请 -----
   function pad(n) { return ('0' + n).slice(-2); }
   function todayStr() {
@@ -558,6 +704,10 @@
     if (r.role === '老板') {           // 只有老板看得到「待批准」
       $('bossBox').classList.remove('hidden');
       loadBoss();
+      $('fixBox').classList.remove('hidden');
+      $('fxDate').value = todayStr();
+      $('fxTime').value = nowTime();
+      loadFix();
     }
     $('myLeaveBox').classList.remove('hidden');
     setupLeave(r);
@@ -631,6 +781,10 @@
     const b = ev.target.closest('button[data-t]');
     if (b) decide(b);
   };
+  $('btnFix').onclick     = toggleFix;
+  $('alertList').onclick  = alertClick;
+  $('fxName').onchange    = function () { fixHint(true); };
+  $('btnFixGo').onclick   = sendFix;
   $('btnLeave').onclick   = sendLeave;
 
   start();
