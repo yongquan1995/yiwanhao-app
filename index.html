@@ -32,6 +32,21 @@
                 background: transparent; color: var(--tg-theme-link-color, #2481cc);
                 border: 1px solid currentColor; }
 
+  /* ===== 老板：待批准 ===== */
+  .badge { display: inline-block; min-width: 20px; padding: 0 6px; border-radius: 10px;
+           background: #d33; color: #fff; font-size: 13px; line-height: 20px;
+           text-align: center; margin-left: 4px; vertical-align: middle; }
+  .psub { font-weight: bold; font-size: 15px; margin: 12px 0 2px; }
+  .pitem { padding: 10px 4px; border-bottom: 1px solid rgba(128,128,128,.2); }
+  .pitem:last-child { border-bottom: none; }
+  .ptitle { font-weight: bold; font-size: 15px; }
+  .pinfo { font-size: 14px; opacity: .85; line-height: 1.5; }
+  .pinfo a { color: var(--tg-theme-link-color, #2481cc); }
+  .pbtns { display: flex; gap: 10px; margin-top: 8px; }
+  .pbtns button { padding: 10px; font-size: 16px; }
+  button.yes { background: #1a9c4a; }
+  button.no  { background: #d33; }
+
   /* ===== 我的班表 ===== */
   .srow { display: flex; align-items: center; padding: 8px 6px; font-size: 15px;
           border-bottom: 1px solid rgba(128,128,128,.2); }
@@ -84,6 +99,12 @@
   </div>
 
   <button id="btnHelp" class="hidden">🆘 求助：请老板帮我处理</button>
+
+  <div class="card box hidden" id="bossBox">
+    <h2><span>👑 待批准 <span id="bossCount" class="badge hidden"></span></span>
+        <button class="mini" id="btnBoss">打开</button></h2>
+    <div id="bossList" class="hidden">载入中…</div>
+  </div>
 
   <div class="card box hidden" id="shiftBox">
     <h2>📅 我的班表（14 天）<button class="mini" id="btnShift">打开</button></h2>
@@ -355,6 +376,101 @@
     }
   }
 
+  // ----- 老板：待批准（请假 + 额外加班）-----
+  function toggleBoss() {
+    const hide = $('bossList').classList.toggle('hidden');
+    $('btnBoss').textContent = hide ? '打开' : '收起';
+    if (!hide) loadBoss();
+  }
+
+  function setBossCount(n) {
+    $('bossCount').textContent = n;
+    $('bossCount').classList.toggle('hidden', !(n > 0));
+  }
+
+  async function loadBoss() {
+    $('bossList').textContent = '载入中…';
+    $('btnBoss').disabled = true;
+    try {
+      const r = await callApi('pending');
+      if (!r.ok) { $('bossList').textContent = r.error; return; }
+      setBossCount(r.leaves.length + r.ots.length);
+      renderBoss(r);
+    } catch (e) {
+      $('bossList').textContent = '读不到资料：' + e.message;
+    } finally {
+      $('btnBoss').disabled = false;
+    }
+  }
+
+  function pbtns(t, x, noText) {
+    const attr = ' data-t="' + t + '" data-row="' + x.row + '" data-id="' + x.id +
+                 '" data-name="' + esc(x.name) + '"';
+    return '<div class="pbtns">' +
+           '<button class="yes"' + attr + ' data-d="yes">✅ 批准</button>' +
+           '<button class="no"' + attr + ' data-d="no">❌ ' + noText + '</button></div>';
+  }
+
+  function renderBoss(r) {
+    let h = '<div class="psub">📝 请假（' + r.leaves.length + '）</div>';
+    if (!r.leaves.length) h += '<div class="lnote">没有待批准的请假</div>';
+    r.leaves.forEach(function (x) {
+      h += '<div class="pitem">' +
+           '<div class="ptitle">' + esc(x.name) + '　' + esc(x.kind) + '　' + esc(x.days) + ' 天</div>' +
+           '<div class="pinfo">' + esc(x.from) + ' - ' + esc(x.to) +
+           (x.reason ? '<br>原因：' + esc(x.reason) : '') +
+           (x.link ? '<br><a href="#" data-link="' + esc(x.link) + '">📎 看病假单照片</a>' : '') +
+           '<br><small>申请时间 ' + esc(x.applied) + '</small></div>' +
+           pbtns('leave', x, '拒绝') + '</div>';
+    });
+
+    h += '<div class="psub">🕒 额外加班（' + r.ots.length + '）</div>';
+    if (!r.ots.length) h += '<div class="lnote">没有待批准的加班</div>';
+    r.ots.forEach(function (x) {
+      h += '<div class="pitem">' +
+           '<div class="ptitle">' + esc(x.name) + '　额外加班 ' + esc(x.extra) + ' 分钟</div>' +
+           '<div class="pinfo">日期：' + esc(x.date) +
+           '<br>排班：' + esc(x.plan || '没有排班') + '　打卡：' + esc(x.punch) +
+           (x.note ? '<br>备注：' + esc(x.note) : '') + '</div>' +
+           pbtns('ot', x, '不批准') + '</div>';
+    });
+    $('bossList').innerHTML = h;
+  }
+
+  // Telegram 自己的确认视窗（旧版 Telegram 用手机浏览器的）
+  function askYes(text) {
+    return new Promise(function (resolve) {
+      if (tg.showConfirm && tg.isVersionAtLeast && tg.isVersionAtLeast('6.2')) tg.showConfirm(text, resolve);
+      else resolve(window.confirm(text));
+    });
+  }
+
+  async function decide(b) {
+    const yes = b.dataset.d === 'yes';
+    const what = b.dataset.t === 'leave' ? '请假' : '加班';
+    const sure = await askYes((yes ? '确定批准 ' : '确定不批准 ') + b.dataset.name + ' 的这笔' + what + '？');
+    if (!sure) return;
+
+    const item = b.closest('.pitem');
+    const all = item.querySelectorAll('button');
+    all.forEach(function (x) { x.disabled = true; });
+    const old = item.querySelector('.perr');
+    if (old) old.remove();
+    try {
+      const r = await callApi('decide', {
+        t: b.dataset.t, row: Number(b.dataset.row), id: Number(b.dataset.id),
+        name: b.dataset.name, decision: b.dataset.d
+      }, 60000);
+      if (!r.ok) throw new Error(r.error);
+      item.innerHTML = '<div class="' + (yes ? 'ok' : 'err') + '">' + esc(r.msg) + '</div>';
+      setBossCount(Number($('bossCount').textContent) - 1);
+      if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+    } catch (e) {
+      all.forEach(function (x) { x.disabled = false; });
+      item.insertAdjacentHTML('beforeend', '<div class="err perr">❌ ' + esc(e.message) + '</div>');
+    }
+  }
+
   // ----- 请假申请 -----
   function pad(n) { return ('0' + n).slice(-2); }
   function todayStr() {
@@ -439,6 +555,10 @@
     $('punchRow').classList.remove('hidden');
     show('请按下面的按钮打卡');
     $('shiftBox').classList.remove('hidden');
+    if (r.role === '老板') {           // 只有老板看得到「待批准」
+      $('bossBox').classList.remove('hidden');
+      loadBoss();
+    }
     $('myLeaveBox').classList.remove('hidden');
     setupLeave(r);
   }
@@ -504,6 +624,13 @@
   $('btnHelp').onclick    = askHelp;
   $('btnShift').onclick   = toggleShifts;
   $('btnMyLeave').onclick = toggleMyLeave;
+  $('btnBoss').onclick    = toggleBoss;
+  $('bossList').onclick   = function (ev) {
+    const a = ev.target.closest('a[data-link]');
+    if (a) { ev.preventDefault(); tg.openLink(a.dataset.link); return; }
+    const b = ev.target.closest('button[data-t]');
+    if (b) decide(b);
+  };
   $('btnLeave').onclick   = sendLeave;
 
   start();
