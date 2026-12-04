@@ -238,7 +238,7 @@
   // 班表颜色（跟月班表一样）
   const TAG = { '早': '#fff2b3', '午': '#d4f4d4', '晚': '#cfe6fb', '临': '#e6d9fb',
                 'off': '#e4e4e4', 'wfh': '#c9f1ef', '年假': '#fbd3dc', 'MC': '#fbd3dc',
-                '无薪': '#fbd3dc', '特别': '#ffd9b0' };
+                               '无薪': '#fbd3dc', '特别': '#ffd9b0', '秋早': '#e6dcab', '秋特别': '#d6c579' };
 
   // 防止名字等文字被当成网页程序码
   function esc(s) {
@@ -356,8 +356,7 @@
       res.forEach(function (x, i) {
         h += '<div class="pitem"><b>' + names[i] + '</b>：';
         if (x.ok) {
-          const c = r.list.filter(function (y) { return y.src === x.ok.src; })[0];
-          h += '离店 <b>' + c.dist + '</b> 米（精准度 ±' + c.acc + ' 米）' + (c.dist <= r.range ? ' ✅' : ' ❌') +
+          + c.dist + '</b> 米（精准度 ±' + c.acc + ' 米）' + (c.ok ? ' ✅' : ' ❌') +
                '<br><a href="#" data-map="' + c.lat + ',' + c.lng + '">🗺 在地图上看这个位置</a>';
         } else {
           h += '<span class="err">拿不到' + (x.err ? '：' + esc(x.err) : '（这个 Telegram 版本没有）') + '</span>';
@@ -365,7 +364,7 @@
         h += '</div>';
       });
       if (r) {
-        h += '<div class="' + (r.inRange ? 'ok' : 'err') + '" style="margin-top:8px">打卡范围 ' + r.range + ' 米 → ' +
+               h += '<div class="' + (r.inRange ? 'ok' : 'err') + '" style="margin-top:8px">「' + esc(r.store) + '」打卡范围 ' + r.range + ' 米 → ' + 
              (r.inRange ? '现在打卡<b>会成功</b> ✅' : '现在打卡<b>会失败</b> ❌') + '</div>';
       } else {
         h += '<div class="err" style="margin-top:8px">两种定位都拿不到，请打开手机 GPS，并允许 Telegram 使用位置</div>';
