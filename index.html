@@ -319,21 +319,10 @@
     });
   }
 
-  // 两种一起取，最多等 12 秒；拿到几个就送几个
+   // 打卡只用手机 GPS（最多等 10 秒，取最准的一笔；旧的定位不要）
   async function getLocation() {
-    const guard = new Promise(function (resolve) {
-      setTimeout(function () { resolve({ err: '' }); }, 12000);
-    });
-    const res = await Promise.all([browserLoc(10000), telegramLoc()].map(function (p) {
-      return Promise.race([
-        p.then(function (v) { return { ok: v }; }, function (e) { return { err: e }; }),
-        guard
-      ]);
-    }));
-    const locs = res.filter(function (r) { return r.ok; }).map(function (r) { return r.ok; });
-    if (locs.length) return locs;
-    throw (res.map(function (r) { return r.err; }).filter(function (e) { return e; })[0] ||
-           '定位超时，请到窗口或空旷的地方再试');
+    const loc = await browserLoc(10000);
+    return [loc];
   }
 
   // 超过时间就当作失败（避免一直等）
