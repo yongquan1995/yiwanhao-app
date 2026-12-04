@@ -193,7 +193,7 @@
         <div class="fld"><label>结束日期</label><input type="date" id="lvTo"></div>
       </div>
       <div class="fld">
-        <label>原因（可以不填）</label>
+        <label>原因（必填）</label>
         <textarea id="lvReason" rows="2" maxlength="200"></textarea>
       </div>
       <div class="fld hidden" id="lvPhotoFld">
@@ -262,39 +262,64 @@
     }
   }
 
-  // ----- 取得定位：先用 Telegram 的定位，不行再用手机浏览器的定位 -----
-  function getLocation() {
+  // ----- 取得定位：手机 GPS + Telegram 定位一起取，两个都送去后台（后台用离店最近的）-----
+  // 手机 GPS：最多等 waitMs，取最准的一笔；够准（30 米内）就提早结束；旧的定位不要
+  function browserLoc(waitMs) {
     return new Promise(function (resolve, reject) {
-      const guard = setTimeout(function () { reject('定位超时，请到窗口或空旷的地方再试'); }, 20000);
-      const done = function (v) { clearTimeout(guard); resolve(v); };
-      const fail = function (r) { clearTimeout(guard); reject(r); };
-
-      function useBrowser() {
-        if (!navigator.geolocation) return fail('这部手机不支持定位');
-        navigator.geolocation.getCurrentPosition(
-          function (p) { done({ lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy }); },
-          function (err) {
-            if (err.code === 1) fail('没有定位权限，请在手机设定里允许 Telegram 使用位置');
-            else if (err.code === 3) fail('定位超时，请到窗口或空旷的地方再试');
-            else fail('定位失效，请打开手机的 GPS 定位');
-          },
-          { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
-        );
+      if (!navigator.geolocation) return reject('这部手机不支持定位');
+      const t0 = Date.now();
+      let best = null, lastErr = '', id = null, ended = false;
+      function finish() {
+        if (ended) return;
+        ended = true;
+        clearTimeout(timer);
+        if (id !== null) navigator.geolocation.clearWatch(id);
+        if (best) resolve(best); else reject(lastErr || '定位超时，请到窗口或空旷的地方再试');
       }
+      const timer = setTimeout(finish, waitMs);
+      id = navigator.geolocation.watchPosition(function (p) {
+        if (p.timestamp && p.timestamp < t0 - 30000) return;
+        const c = { lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy, src: 'GPS' };
+        if (!best || c.acc < best.acc) best = c;
+        if (c.acc <= 30) finish();
+      }, function (err) {
+        if (err.code === 1) { lastErr = '没有定位权限，请在手机设定里允许 Telegram 使用位置'; finish(); }
+        else lastErr = '定位失效，请打开手机的 GPS 定位';
+      }, { enableHighAccuracy: true, maximumAge: 0, timeout: waitMs });
+    });
+  }
 
+  // Telegram 自己的定位（新版 Telegram 才有）
+  function telegramLoc() {
+    return new Promise(function (resolve, reject) {
       const LM = tg.LocationManager;
-      if (!LM || !tg.isVersionAtLeast || !tg.isVersionAtLeast('8.0')) return useBrowser();
-
+      if (!LM || !tg.isVersionAtLeast || !tg.isVersionAtLeast('8.0')) return reject('');
       const go = function () {
-        if (!LM.isLocationAvailable) return useBrowser();
+        if (!LM.isLocationAvailable) return reject('');
         LM.getLocation(function (d) {
-          if (d) done({ lat: d.latitude, lng: d.longitude, acc: d.horizontal_accuracy });
-          else if (!LM.isAccessGranted) fail('你没有允许 App 使用位置，请允许后再试');
-          else fail('定位失效，请打开手机的 GPS 定位');
+          if (d) resolve({ lat: d.latitude, lng: d.longitude, acc: d.horizontal_accuracy, src: 'TG' });
+          else reject(LM.isAccessGranted ? '定位失效，请打开手机的 GPS 定位' : '你没有允许 App 使用位置，请允许后再试');
         });
       };
       if (LM.isInited) go(); else LM.init(go);
     });
+  }
+
+  // 两种一起取，最多等 12 秒；拿到几个就送几个
+  async function getLocation() {
+    const guard = new Promise(function (resolve) {
+      setTimeout(function () { resolve({ err: '' }); }, 12000);
+    });
+    const res = await Promise.all([browserLoc(10000), telegramLoc()].map(function (p) {
+      return Promise.race([
+        p.then(function (v) { return { ok: v }; }, function (e) { return { err: e }; }),
+        guard
+      ]);
+    }));
+    const locs = res.filter(function (r) { return r.ok; }).map(function (r) { return r.ok; });
+    if (locs.length) return locs;
+    throw (res.map(function (r) { return r.err; }).filter(function (e) { return e; })[0] ||
+           '定位超时，请到窗口或空旷的地方再试');
   }
 
   // ----- 失败处理：累计次数，够了就出现求助按钮 -----
@@ -310,10 +335,10 @@
   async function punch(type) {
     lastType = type;
     setBusy(true);
-    show('📍 正在取得定位…');
-    let loc;
+    show('📍 正在取得定位（最多 10 秒，请稍等）…');
+    let locs;
     try {
-      loc = await getLocation();
+      locs = await getLocation();
     } catch (reason) {
       setBusy(false);
       onFail(String(reason));
@@ -323,7 +348,7 @@
 
     show('⏳ 正在' + type + '打卡…');
     try {
-      const r = await callApi('punch', { type: type, loc: loc });
+      const r = await callApi('punch', { type: type, locs: locs });
       if (!r.ok) return onFail(r.error);
       failCount = 0;
       $('btnHelp').classList.add('hidden');
@@ -818,6 +843,7 @@
     const kind = $('lvKind').value, from = $('lvFrom').value, to = $('lvTo').value;
     if (!from || !to) return leaveMsg('❌ 请选择开始和结束日期', 'err');
     if (to < from)    return leaveMsg('❌ 结束日期不能早过开始日期', 'err');
+    if (!$('lvReason').value.trim()) return leaveMsg('❌ 请填写请假原因', 'err');
     if (from.slice(0, 4) !== to.slice(0, 4)) return leaveMsg('❌ 不能跨年申请，请分两次申请', 'err');
     if (kind === 'MC' && !photoData) return leaveMsg('❌ 病假一定要上传医生证明照片', 'err');
 
