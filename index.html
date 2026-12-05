@@ -602,6 +602,12 @@
     h += '<div class="psub">🕒 额外加班（' + r.ots.length + '）</div>';
     if (!r.ots.length) h += '<div class="lnote">没有待批准的加班</div>';
     r.ots.forEach(function (x) {
+            if (x.plan === 'wfh') {          // wfh：老板批准这一天
+        h += '<div class="pitem"><div class="ptitle">' + esc(x.name) + '　🏠 wfh 在家工作</div>' +
+             '<div class="pinfo">日期：' + esc(x.date) + '　打卡：' + esc(x.punch) +
+             (x.note ? '<br>备注：' + esc(x.note) : '') + '</div>' + pbtns('ot', x, '不批准') + '</div>';
+        return;
+      }
       h += '<div class="pitem">' +
            '<div class="ptitle">' + esc(x.name) + '　额外加班 ' + esc(x.extra) + ' 分钟</div>' +
            '<div class="pinfo">日期：' + esc(x.date) +
