@@ -211,6 +211,38 @@
     </div>
   </div>
 
+   <div class="card box hidden" id="swapBox">
+    <h2><span>🔁 换班 / 换休 <span id="swapCount" class="badge hidden"></span></span>
+        <button class="mini" id="btnSwapToggle">打开</button></h2>
+    <div id="swapWrap" class="hidden">
+      <div id="swapToMe"></div>
+      <div class="psub">✍️ 申请</div>
+      <div class="fld">
+        <label>类型</label>
+        <select id="swKind">
+          <option value="换班">换班：同一天，两人互换班次</option>
+          <option value="换休">换休：互换休息日</option>
+        </select>
+      </div>
+      <div class="fld">
+        <label>跟谁换（要同一家店）</label>
+        <select id="swWith"><option value="">（请选择）</option></select>
+      </div>
+      <div class="fld"><label id="swD1Label">日期</label><input type="date" id="swD1"></div>
+      <div class="fld hidden" id="swD2Fld">
+        <label>我帮他上班的日子（我 off、他上班）</label><input type="date" id="swD2">
+      </div>
+      <div class="fld">
+        <label>原因（可以不填）</label>
+        <textarea id="swReason" rows="2" maxlength="200"></textarea>
+      </div>
+      <div class="lnote" id="swHint"></div>
+      <button id="btnSwap" style="margin-top:14px;background:#2980b9">下一步：看换完的样子</button>
+      <div id="swapMsg" style="margin-top:10px;font-size:15px"></div>
+      <div class="psub">📋 我最近的换班</div>
+      <div id="swapMine">载入中…</div>
+    </div>
+  </div>
   <div class="card box hidden" id="locBox">
     <h2>📍 测试定位 <button class="mini" id="btnLocToggle">打开</button></h2>
     <div id="locWrap" class="hidden">
@@ -538,6 +570,7 @@
       if (!r.ok) { $('bossList').textContent = r.error; return; }
       setBossCount(r.leaves.length + r.ots.length);
       renderBoss(r);
+            loadBossSwap(r.leaves.length + r.ots.length);
     } catch (e) {
       $('bossList').textContent = '读不到资料：' + e.message;
     } finally {
@@ -588,6 +621,7 @@
   }
 
   async function decide(b) {
+        if (b.dataset.t === 'swap') return decideSwap(b);
     const yes = b.dataset.d === 'yes';
     const what = b.dataset.t === 'leave' ? '请假' : '加班';
     const sure = await askYes((yes ? '确定批准 ' : '确定不批准 ') + b.dataset.name + ' 的这笔' + what + '？');
@@ -925,6 +959,211 @@
     }
   }
 
+    // ----- 换班 / 换休 -----
+  let swapBody = null;   // 检查过、等「确定送出」的申请
+
+  function dayStr(k) {
+    const d = new Date();
+    d.setDate(d.getDate() + k);
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+  }
+
+  function setupSwap(r) {
+    if (r.type === '临时') return;          // 临时工不能换班
+    $('swD1').value = dayStr(2);
+    $('swD2').value = dayStr(2);
+    $('swapBox').classList.remove('hidden');
+    loadSwap();                             // 先读一次：有人找我换，就显示红色数字
+  }
+
+  function toggleSwap() {
+    const hide = $('swapWrap').classList.toggle('hidden');
+    $('btnSwapToggle').textContent = hide ? '打开' : '收起';
+    if (!hide) loadSwap();
+  }
+
+  function setSwapCount(n) {
+    $('swapCount').textContent = n;
+    $('swapCount').classList.toggle('hidden', !(n > 0));
+  }
+
+  function swapMsg(html, cls) {
+    $('swapMsg').innerHTML = html;
+    $('swapMsg').className = cls || '';
+  }
+
+  // 改了类型 / 对象 / 日期 → 要重新检查
+  function swapReset() {
+    swapBody = null;
+    swapMsg('');
+    const off = $('swKind').value === '换休';
+    $('swD2Fld').classList.toggle('hidden', !off);
+    $('swD1Label').textContent = off ? '我想休息的日子（我上班、他 off）' : '日期';
+  }
+
+  // 一笔换班的说明
+  function swapDesc(x) {
+    return '<div class="ptitle">🔁 ' + esc(x.kind) + '　' + esc(x.dates) + '</div>' +
+           '<div class="pinfo">' + esc(x.a) + ' ⇄ ' + esc(x.b) +
+           '<br>原本：' + esc(x.a) + ' ' + esc(x.aText) +
+           '<br>原本：' + esc(x.b) + ' ' + esc(x.bText) +
+           (x.reason ? '<br>原因：' + esc(x.reason) : '') + '</div>';
+  }
+
+  async function loadSwap() {
+    $('swapMine').textContent = '载入中…';
+    try {
+      const r = await callApi('swap', { op: 'info' });
+      if (!r.ok) { $('swapMine').textContent = r.error; return; }
+      setSwapCount(r.toMe.length);
+      $('swHint').textContent = '要提早 ' + r.ahead + ' 天申请。对方同意后，再给老板批准。';
+
+      const cur = $('swWith').value;
+      $('swWith').innerHTML = '<option value="">（请选择）</option>' + r.mates.map(function (n) {
+        return '<option value="' + esc(n) + '">' + esc(n) + '</option>';
+      }).join('');
+      $('swWith').value = cur;
+
+      let h = '';
+      if (r.toMe.length) {
+        h += '<div class="psub">🙋 等你回复（' + r.toMe.length + '）</div>';
+        h += r.toMe.map(function (x) {
+          const attr = ' data-row="' + x.row + '" data-id="' + x.id + '" data-name="' + esc(x.a) + '"';
+          return '<div class="pitem">' + swapDesc(x) + '<div class="pbtns">' +
+                 '<button class="yes"' + attr + ' data-sr="yes">✅ 同意</button>' +
+                 '<button class="no"' + attr + ' data-sr="no">❌ 不同意</button></div></div>';
+        }).join('');
+      }
+      $('swapToMe').innerHTML = h;
+
+      $('swapMine').innerHTML = r.mine.length ? r.mine.map(function (x) {
+        return '<div class="pitem">' + swapDesc(x) + '<div class="pinfo">状态：<b>' + esc(x.status) + '</b>' +
+               (x.by ? '（' + esc(x.by) + '）' : '') + '</div></div>';
+      }).join('') : '<div class="lnote">最近 30 天没有换班</div>';
+    } catch (e) {
+      $('swapMine').textContent = '读不到资料：' + e.message;
+    }
+  }
+
+  // 第一次按：先检查，给员工看换完的样子
+  async function checkSwap() {
+    const kind = $('swKind').value;
+    const body = { kind: kind, with: $('swWith').value, d1: $('swD1').value,
+                   d2: kind === '换休' ? $('swD2').value : '', reason: $('swReason').value };
+    if (!body.with) return swapMsg('❌ 请选择要跟谁换', 'err');
+    if (!body.d1 || (kind === '换休' && !body.d2)) return swapMsg('❌ 请选择日期', 'err');
+    $('btnSwap').disabled = true;
+    swapBody = null;
+    swapMsg('⏳ 正在检查班表…');
+    try {
+      const r = await callApi('swap', Object.assign({ op: 'check' }, body), 60000);
+      if (!r.ok) return swapMsg('❌ ' + esc(r.error), 'err');
+      swapBody = body;
+      swapMsg('<div class="pinfo">换完会变成这样：<br>' + esc(r.preview).replace(/\n/g, '<br>') + '</div>' +
+              '<div class="pbtns"><button class="yes" id="swGo">✅ 确定送出</button>' +
+              '<button class="gray" id="swNo">取消</button></div>');
+    } catch (e) {
+      swapMsg('❌ ' + esc(e.message), 'err');
+    } finally {
+      $('btnSwap').disabled = false;
+    }
+  }
+
+  // 按「确定送出」
+  async function sendSwap() {
+    if (!swapBody) return;
+    const body = swapBody;
+    swapBody = null;
+    swapMsg('⏳ 正在送出…');
+    try {
+      const r = await callApi('swap', Object.assign({ op: 'apply' }, body), 60000);
+      if (!r.ok) return swapMsg('❌ ' + esc(r.error), 'err');
+      swapMsg('✅ ' + esc(r.msg), 'ok');
+      $('swReason').value = '';
+      if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+      loadSwap();
+    } catch (e) {
+      swapMsg('❌ ' + esc(e.message), 'err');
+    }
+  }
+
+  // 同事找我换：同意 / 不同意
+  async function swapReplyClick(ev) {
+    const b = ev.target.closest('button[data-sr]');
+    if (!b) return;
+    const yes = b.dataset.sr === 'yes';
+    const sure = await askYes(yes ? '确定同意跟 ' + b.dataset.name + ' 换？同意后会交给老板批准'
+                                  : '确定不同意跟 ' + b.dataset.name + ' 换？');
+    if (!sure) return;
+    const item = b.closest('.pitem');
+    const all = item.querySelectorAll('button');
+    all.forEach(function (x) { x.disabled = true; });
+    try {
+      const r = await callApi('swap', { op: 'reply', row: Number(b.dataset.row), id: Number(b.dataset.id),
+                                        decision: b.dataset.sr }, 60000);
+      if (!r.ok) throw new Error(r.error);
+      item.innerHTML = '<div class="' + (yes ? 'ok' : 'err') + '">' + esc(r.msg) + '</div>';
+      setSwapCount(Number($('swapCount').textContent) - 1);
+    } catch (e) {
+      all.forEach(function (x) { x.disabled = false; });
+      item.insertAdjacentHTML('beforeend', '<div class="err">❌ ' + esc(e.message) + '</div>');
+    }
+  }
+
+  // 老板：「👑 待批准」里面的换班
+  function renderBossSwap(list) {
+    let h = '<div class="psub">🔁 换班（' + list.length + '）</div>';
+    if (!list.length) return h + '<div class="lnote">没有待批准的换班</div>';
+    list.forEach(function (x) {
+      h += '<div class="pitem">' + swapDesc(x) +
+           pbtns('swap', { row: x.row, id: x.id, name: x.a + ' 跟 ' + x.b }, '拒绝') + '</div>';
+    });
+    return h;
+  }
+
+  async function loadBossSwap(n) {
+    const box = document.createElement('div');
+    box.innerHTML = '<div class="psub">🔁 换班</div><div class="lnote">载入中…</div>';
+    $('bossList').appendChild(box);
+    try {
+      const s = await callApi('swap', { op: 'boss' });
+      if (!s.ok) throw new Error(s.error);
+      setBossCount(n + s.swaps.length);
+      box.innerHTML = renderBossSwap(s.swaps);
+    } catch (e) {
+      box.innerHTML = '<div class="psub">🔁 换班</div><div class="err">读不到：' + esc(e.message) + '</div>';
+    }
+  }
+
+  async function decideSwap(b) {
+    const yes = b.dataset.d === 'yes';
+    const sure = await askYes((yes ? '确定批准 ' : '确定拒绝 ') + b.dataset.name + ' 的换班？' +
+                              (yes ? '\n（会自动改月班表）' : ''));
+    if (!sure) return;
+    const item = b.closest('.pitem');
+    const all = item.querySelectorAll('button');
+    all.forEach(function (x) { x.disabled = true; });
+    try {
+      const r = await callApi('swap', { op: 'decide', row: Number(b.dataset.row), id: Number(b.dataset.id),
+                                        decision: b.dataset.d }, 60000);
+      if (!r.ok) throw new Error(r.error);
+      item.innerHTML = '<div class="' + (yes ? 'ok' : 'err') + '">' + esc(r.msg) + '</div>';
+      setBossCount(Number($('bossCount').textContent) - 1);
+      if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+    } catch (e) {
+      all.forEach(function (x) { x.disabled = false; });
+      item.insertAdjacentHTML('beforeend', '<div class="err perr">❌ ' + esc(e.message) + '</div>');
+    }
+  }
+
+  $('btnSwapToggle').onclick = toggleSwap;
+  $('btnSwap').onclick = checkSwap;
+  $('swapToMe').onclick = swapReplyClick;
+  $('swapMsg').onclick = function (ev) {
+    if (ev.target.id === 'swGo') sendSwap();
+    else if (ev.target.id === 'swNo') swapReset();
+  };
+  ['swKind', 'swWith', 'swD1', 'swD2'].forEach(function (id) { $(id).onchange = swapReset; });
   // ----- 认人成功后显示打卡画面 -----
   function enterApp(r) {
     $('hello').innerHTML = '你好，<b>' + esc(r.name) + '</b>（' + esc(r.role) + '）';
@@ -945,6 +1184,7 @@
     }
     $('myLeaveBox').classList.remove('hidden');
     setupLeave(r);
+        setupSwap(r);
     $('locBox').classList.remove('hidden');
   }
 
