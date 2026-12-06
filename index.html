@@ -1267,9 +1267,14 @@
       return;
     }
     try {
-      const r = await callApi('whoami');
+      let r = await callApi('whoami');
+      if (r.ok && r.registered === undefined) {   // 后台回的不是「认人」的答案（多半刚更新部署）→ 等 1.5 秒再问一次
+        await new Promise(function (ok) { setTimeout(ok, 1500); });
+        r = await callApi('whoami');
+      }
       if (!r.ok) return show(esc(r.error), 'err');
       if (r.registered) return enterApp(r);
+      if (r.registered !== false) return show('后台刚更新，请关掉 App 再打开一次', 'err');
       show('第一次使用，请分享你的电话号码，让系统认出你。');
       $('btnPhone').classList.remove('hidden');
     } catch (e) {
