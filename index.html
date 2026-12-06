@@ -181,6 +181,11 @@
     <h2>🌴 我的假期 <button class="mini" id="btnMyLeave">打开</button></h2>
     <div id="myLeaveList" class="hidden">载入中…</div>
   </div>
+  
+  <div class="card box hidden" id="payBox">
+    <h2>💰 我的工资单 <button class="mini" id="btnPay">打开</button></h2>
+    <div id="payList" class="hidden">载入中…</div>
+  </div>
 
   <div class="card box hidden" id="leaveBox">
     <h2>📝 请假申请 <button class="mini" id="btnLeaveToggle">打开</button></h2>
@@ -1163,6 +1168,67 @@
   }
 
   $('btnSwapToggle').onclick = toggleSwap;
+  
+  // ----- 我的工资单：只列已发布的月份，按「发给我」→ Bot 传 PDF -----
+  function rm(x) {
+    return Number(x).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  }
+
+  function togglePay() {
+    const hide = $('payList').classList.toggle('hidden');
+    $('btnPay').textContent = hide ? '打开' : '收起';
+    if (!hide) loadPay();
+  }
+
+  async function loadPay() {
+    $('payList').textContent = '载入中…';
+    $('btnPay').disabled = true;
+    try {
+      const r = await callApi('mypay', { op: 'list' });
+      if (!r.ok) { $('payList').textContent = r.error; return; }
+      if (!r.list.length) {
+        $('payList').innerHTML = '<div class="lnote">还没有已发布的工资单。老板发布后，这里就看得到。</div>';
+        return;
+      }
+      $('payList').innerHTML = r.list.map(function (x) {
+        return '<div class="pitem">' +
+               '<div class="ptitle">' + esc(x.title) +
+               (x.fixed ? '　<span class="tsmall">🔁 已更正</span>' : '') + '</div>' +
+               '<div class="pinfo">应发 RM ' + rm(x.gross) + '　扣供款 RM ' + rm(x.ded) +
+               '<br>实发 <b style="font-size:18px">RM ' + rm(x.net) + '</b></div>' +
+               '<div class="pbtns"><button class="yes" data-pay="' + esc(x.ym) + '">📄 发给我</button></div>' +
+               '</div>';
+      }).join('') + '<div class="lnote">明细（加班、扣款、假期）请看 PDF。</div>';
+    } catch (e) {
+      $('payList').textContent = '读不到工资单：' + e.message;
+    } finally {
+      $('btnPay').disabled = false;
+    }
+  }
+
+  async function payClick(ev) {
+    const b = ev.target.closest('button[data-pay]');
+    if (!b) return;
+    const item = b.closest('.pitem');
+    const old = item.querySelector('.pmsg');
+    if (old) old.remove();
+    b.disabled = true;
+    b.textContent = '⏳ 正在发送…';
+    try {
+      const r = await callApi('mypay', { op: 'send', ym: b.dataset.pay }, 60000);
+      if (!r.ok) throw new Error(r.error);
+      item.insertAdjacentHTML('beforeend', '<div class="ok pmsg">✅ ' + esc(r.msg) + '</div>');
+      if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+    } catch (e) {
+      item.insertAdjacentHTML('beforeend', '<div class="err pmsg">❌ ' + esc(e.message) + '</div>');
+    } finally {
+      b.disabled = false;
+      b.textContent = '📄 发给我';
+    }
+  }
+
+  $('btnPay').onclick  = togglePay;
+  $('payList').onclick = payClick;
   $('btnSwap').onclick = checkSwap;
   $('swapToMe').onclick = swapReplyClick;
   $('swapMsg').onclick = function (ev) {
@@ -1189,6 +1255,7 @@
       $('teamBox').classList.remove('hidden');
     }
     $('myLeaveBox').classList.remove('hidden');
+        $('payBox').classList.remove('hidden');
     setupLeave(r);
         setupSwap(r);
     $('locBox').classList.remove('hidden');
