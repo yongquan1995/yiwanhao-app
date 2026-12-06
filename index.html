@@ -544,3 +544,827 @@
         rows.push('已用 ' + al.used + ' 天' + (al.pending ? '，待批准 ' + al.pending + ' 天' : ''));
         h += '<div class="lsub">📋 年假怎么算</div><div class="pinfo">' + rows.join('<br>') + '</div>';
         h += '<div class="lnote">年假每年 1/1 重新计算。没用完的，老板会决定补钱或带到明年（带过来的要在期限前用完）。</div>';
+          }
+      if (r.unpaid) h += '<div class="lnote">无薪假已用 ' + esc(r.unpaid) + ' 天</div>';
+
+      h += '<div class="lsub">🎉 接下来的公共假期</div>';
+      if (!r.holidays.length) {
+        h += '<div class="lnote">还没有资料</div>';
+      } else {
+        h += r.holidays.map(function (x) {
+          return '<div class="srow"><span class="hdate">' + esc(x.date) + '（' + esc(x.wk) + '）</span>' +
+                 '<span>' + esc(x.name) + '</span></div>';
+        }).join('');
+      }
+      $('myLeaveList').innerHTML = h;
+    } catch (e) {
+      $('myLeaveList').textContent = '读不到假期资料：' + e.message;
+    } finally {
+      $('btnMyLeave').disabled = false;
+    }
+  }
+
+  // ----- 老板：待批准（请假 + 额外加班）-----
+  function toggleBoss() {
+    const hide = $('bossList').classList.toggle('hidden');
+    $('btnBoss').textContent = hide ? '打开' : '收起';
+    if (!hide) loadBoss();
+  }
+
+  function setBossCount(n) {
+    $('bossCount').textContent = n;
+    $('bossCount').classList.toggle('hidden', !(n > 0));
+  }
+
+  async function loadBoss() {
+    $('bossList').textContent = '载入中…';
+    $('btnBoss').disabled = true;
+    try {
+      const r = await callApi('pending');
+      if (!r.ok) { $('bossList').textContent = r.error; return; }
+      setBossCount(r.leaves.length + r.ots.length);
+      renderBoss(r);
+      loadBossSwap(r.leaves.length + r.ots.length);
+    } catch (e) {
+      $('bossList').textContent = '读不到资料：' + e.message;
+    } finally {
+      $('btnBoss').disabled = false;
+    }
+  }
+
+  function pbtns(t, x, noText) {
+    const attr = ' data-t="' + t + '" data-row="' + x.row + '" data-id="' + x.id +
+                 '" data-name="' + esc(x.name) + '"';
+    return '<div class="pbtns">' +
+           '<button class="yes"' + attr + ' data-d="yes">✅ 批准</button>' +
+           '<button class="no"' + attr + ' data-d="no">❌ ' + noText + '</button></div>';
+  }
+
+  function renderBoss(r) {
+    let h = '<div class="psub">📝 请假（' + r.leaves.length + '）</div>';
+    if (!r.leaves.length) h += '<div class="lnote">没有待批准的请假</div>';
+    r.leaves.forEach(function (x) {
+      h += '<div class="pitem">' +
+           '<div class="ptitle">' + esc(x.name) + '　' + esc(x.kind) + '　' + esc(x.days) + ' 天</div>' +
+           '<div class="pinfo">' + esc(x.from) + ' - ' + esc(x.to) +
+           (x.reason ? '<br>原因：' + esc(x.reason) : '') +
+           (x.link ? '<br><a href="#" data-link="' + esc(x.link) + '">📎 看病假单照片</a>' : '') +
+           '<br><small>申请时间 ' + esc(x.applied) + '</small></div>' +
+           pbtns('leave', x, '拒绝') + '</div>';
+    });
+
+    h += '<div class="psub">🕒 额外加班（' + r.ots.length + '）</div>';
+    if (!r.ots.length) h += '<div class="lnote">没有待批准的加班</div>';
+    r.ots.forEach(function (x) {
+      if (x.plan === 'wfh') {          // wfh：老板批准这一天
+        h += '<div class="pitem"><div class="ptitle">' + esc(x.name) + '　🏠 wfh 在家工作</div>' +
+             '<div class="pinfo">日期：' + esc(x.date) + '　打卡：' + esc(x.punch) +
+             (x.note ? '<br>备注：' + esc(x.note) : '') + '</div>' + pbtns('ot', x, '不批准') + '</div>';
+        return;
+      }
+      h += '<div class="pitem">' +
+           '<div class="ptitle">' + esc(x.name) + '　额外加班 ' + esc(x.extra) + ' 分钟</div>' +
+           '<div class="pinfo">日期：' + esc(x.date) +
+           '<br>排班：' + esc(x.plan || '没有排班') + '　打卡：' + esc(x.punch) +
+           (x.note ? '<br>备注：' + esc(x.note) : '') + '</div>' +
+           pbtns('ot', x, '不批准') + '</div>';
+    });
+    $('bossList').innerHTML = h;
+  }
+
+  // Telegram 自己的确认视窗（旧版 Telegram 用手机浏览器的）
+  function askYes(text) {
+    return new Promise(function (resolve) {
+      if (tg.showConfirm && tg.isVersionAtLeast && tg.isVersionAtLeast('6.2')) tg.showConfirm(text, resolve);
+      else resolve(window.confirm(text));
+    });
+  }
+
+  async function decide(b) {
+    if (b.dataset.t === 'swap') return decideSwap(b);
+    const yes = b.dataset.d === 'yes';
+    const what = b.dataset.t === 'leave' ? '请假' : '加班';
+    const sure = await askYes((yes ? '确定批准 ' : '确定不批准 ') + b.dataset.name + ' 的这笔' + what + '？');
+    if (!sure) return;
+
+    const item = b.closest('.pitem');
+    const all = item.querySelectorAll('button');
+    all.forEach(function (x) { x.disabled = true; });
+    const old = item.querySelector('.perr');
+    if (old) old.remove();
+    try {
+      const r = await callApi('decide', {
+        t: b.dataset.t, row: Number(b.dataset.row), id: Number(b.dataset.id),
+        name: b.dataset.name, decision: b.dataset.d
+      }, 60000);
+      if (!r.ok) throw new Error(r.error);
+      item.innerHTML = '<div class="' + (yes ? 'ok' : 'err') + '">' + esc(r.msg) + '</div>';
+      setBossCount(Number($('bossCount').textContent) - 1);
+      if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+    } catch (e) {
+      all.forEach(function (x) { x.disabled = false; });
+      item.insertAdjacentHTML('beforeend', '<div class="err perr">❌ ' + esc(e.message) + '</div>');
+    }
+  }
+
+  // ----- 老板：求助 / 补打卡 -----
+  let fixStaff = [];
+
+  function toggleFix() {
+    const hide = $('fixWrap').classList.toggle('hidden');
+    $('btnFix').textContent = hide ? '打开' : '收起';
+    if (!hide) loadFix();
+  }
+
+  function setFixCount(n) {
+    $('fixCount').textContent = n;
+    $('fixCount').classList.toggle('hidden', !(n > 0));
+  }
+
+  function fixMsg(html, cls) {
+    $('fixMsg').innerHTML = html;
+    $('fixMsg').className = cls || '';
+  }
+
+  function nowTime() {
+    const d = new Date();
+    return pad(d.getHours()) + ':' + pad(d.getMinutes());
+  }
+
+  // 选了员工 → 显示他现在是不是上班中；setType = 顺便自动选上班 / 下班
+  function fixHint(setType) {
+    const name = $('fxName').value;
+    let s = null;
+    fixStaff.forEach(function (x) { if (x.name === name) s = x; });
+    if (!s) { $('fxHint').textContent = ''; return; }
+    if (setType) $('fxType').value = s.open ? '下班' : '上班';
+    $('fxHint').textContent = s.open ? '目前状态：' + s.open + ' 上班，还没下班' : '目前状态：没有上班中的记录';
+  }
+
+  async function loadFix() {
+    $('alertList').textContent = '载入中…';
+    $('btnFix').disabled = true;
+    try {
+      const r = await callApi('helplist');
+      if (!r.ok) { $('alertList').textContent = r.error; return; }
+      setFixCount(r.alerts.length);
+
+      fixStaff = r.staff;
+      const cur = $('fxName').value;
+      $('fxName').innerHTML = '<option value="">（请选择）</option>' + r.staff.map(function (s) {
+        return '<option value="' + esc(s.name) + '">' + esc(s.name) + (s.open ? '（上班中）' : '') + '</option>';
+      }).join('');
+      $('fxName').value = cur;
+      fixHint(false);
+
+      if (!r.alerts.length) {
+        $('alertList').innerHTML = '<div class="lnote">没有待处理的事情 👍</div>';
+        return;
+      }
+      $('alertList').innerHTML = r.alerts.map(function (x) {
+        const help = x.type === '打卡求助' && x.name;
+        return '<div class="pitem">' +
+               '<div class="ptitle">' + esc(x.name || '（不明）') + '　' + esc(x.type) + '</div>' +
+               '<div class="pinfo">' + esc(x.detail) + '<br><small>' + esc(x.time) + '</small></div>' +
+               '<div class="pbtns">' +
+               (help ? '<button class="yes" data-fill="' + esc(x.name) + '">✍️ 帮他补卡</button>' : '') +
+               '<button class="gray" data-done="' + x.row + '" data-id="' + x.id + '">✅ 已处理</button>' +
+               '</div></div>';
+      }).join('');
+    } catch (e) {
+      $('alertList').textContent = '读不到资料：' + e.message;
+    } finally {
+      $('btnFix').disabled = false;
+    }
+  }
+
+  async function alertClick(ev) {
+    const f = ev.target.closest('button[data-fill]');
+    if (f) {
+      $('fxName').value = f.dataset.fill;
+      fixHint(true);
+      $('fxName').scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+    const b = ev.target.closest('button[data-done]');
+    if (!b) return;
+    const item = b.closest('.pitem');
+    b.disabled = true;
+    try {
+      const r = await callApi('alertdone', { row: Number(b.dataset.done), id: Number(b.dataset.id) });
+      if (!r.ok) throw new Error(r.error);
+      item.innerHTML = '<div class="ok">' + esc(r.msg) + '</div>';
+      setFixCount(Number($('fixCount').textContent) - 1);
+    } catch (e) {
+      b.disabled = false;
+      item.insertAdjacentHTML('beforeend', '<div class="err">❌ ' + esc(e.message) + '</div>');
+    }
+  }
+
+  async function sendFix() {
+    const name = $('fxName').value, type = $('fxType').value;
+    const date = $('fxDate').value, time = $('fxTime').value;
+    if (!name) return fixMsg('❌ 请选择员工', 'err');
+    if (!date || !time) return fixMsg('❌ 请选择日期和时间', 'err');
+    const sure = await askYes('确定帮 ' + name + ' 补「' + type + '」卡：' + date + ' ' + time + '？');
+    if (!sure) return;
+
+    $('btnFixGo').disabled = true;
+    fixMsg('⏳ 正在补卡…');
+    try {
+      const r = await callApi('fixpunch', { name: name, type: type, date: date, time: time }, 60000);
+      if (!r.ok) return fixMsg('❌ ' + esc(r.error), 'err');
+      fixMsg('✅ ' + esc(r.msg), 'ok');
+      if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+      loadFix();        // 重新读：求助会消失、上班中的状态会更新
+    } catch (e) {
+      fixMsg('❌ ' + esc(e.message), 'err');
+    } finally {
+      $('btnFixGo').disabled = false;
+    }
+  }
+
+  // ----- 老板：看全部人（今天 / 本月 / 假期 / 某人每天）-----
+  let teamView = 'today';
+  let teamYm = '';
+
+  function thisYm() {
+    const d = new Date();
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1);
+  }
+
+  function ymShift(ym, k) {
+    const d = new Date(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)) - 1 + k, 1);
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1);
+  }
+
+  function toggleTeam() {
+    const hide = $('teamWrap').classList.toggle('hidden');
+    $('btnTeam').textContent = hide ? '打开' : '收起';
+    if (!hide) loadTeam(teamView);
+  }
+
+  async function loadTeam(view, extra) {
+    teamView = view === 'person' ? 'month' : view;
+    Array.prototype.forEach.call(document.querySelectorAll('#teamWrap .tab'), function (b) {
+      b.classList.toggle('on', b.dataset.v === teamView);
+    });
+    $('teamList').textContent = '载入中…';
+    try {
+      const r = await callApi('team', Object.assign({ view: view, ym: teamYm || thisYm() }, extra || {}), 60000);
+      if (!r.ok) { $('teamList').textContent = r.error; return; }
+      if (view === 'today') renderToday(r);
+      else if (view === 'month') renderMonth(r);
+      else if (view === 'leave') renderTeamLeave(r);
+      else renderPerson(r);
+    } catch (e) {
+      $('teamList').textContent = '读不到资料：' + e.message;
+    }
+  }
+
+  function nameCell(name) {
+    return '<span class="tname tlink" data-p="' + esc(name) + '">' + esc(name) + '</span>';
+  }
+
+  function renderToday(r) {
+    const cnt = {};
+    r.list.forEach(function (x) { cnt[x.cls] = (cnt[x.cls] || 0) + 1; });
+    let h = '<div class="tsum">' + esc(r.date) + ' ' + esc(r.time) + '　上班中 ' + (cnt.on || 0) +
+            '　还没来 ' + (cnt.miss || 0) + '　已下班 ' + (cnt.done || 0) + '</div>';
+    h += r.list.map(function (x) {
+      return '<div class="trow">' + nameCell(x.name) +
+             '<span class="tmid">' + esc(x.shift) +
+             (x.detail ? '<br><span class="tsmall">' + esc(x.detail) + '</span>' : '') + '</span>' +
+             '<span class="st ' + x.cls + '">' + esc(x.state) + '</span></div>';
+    }).join('');
+    $('teamList').innerHTML = h;
+  }
+
+  function renderMonth(r) {
+    teamYm = r.ym;
+    let h = '<div class="mnav">' +
+            '<button class="mini" data-ym="' + ymShift(r.ym, -1) + '">‹ 上个月</button>' +
+            '<span>' + esc(r.ym) + '</span>' +
+            '<button class="mini" data-ym="' + ymShift(r.ym, 1) + '">下个月 ›</button></div>' +
+            '<div class="tsum">点名字看他每天的打卡记录</div>';
+    h += r.list.map(function (x) {
+      return '<div class="trow">' + nameCell(x.name) + '<span class="tmid">' +
+             '上班 ' + x.days + ' 天' + (x.absent ? '　<span class="red">缺勤 ' + x.absent + ' 天</span>' : '') +
+             (x.miss ? '　<span class="red">漏打下班卡 ' + x.miss + '</span>' : '') +
+             '<br><span class="tsmall">' +
+             (x.late ? '<span class="red">迟到 ' + x.late + ' 次（' + x.lateMin + ' 分）</span>' : '迟到 0') + '　' +
+             (x.early ? '<span class="red">早退 ' + x.early + ' 次（' + x.earlyMin + ' 分）</span>' : '早退 0') +
+             '<br>加班：排班 ' + x.plan + ' 分、已批准 ' + x.otOk + ' 分' +
+             (x.otWait ? '、待批准 ' + x.otWait + ' 分' : '') +
+             '</span></span></div>';
+    }).join('');
+    $('teamList').innerHTML = h;
+  }
+
+  function renderTeamLeave(r) {
+    let h = '<div class="tsum">' + r.year + ' 年剩余假期</div>';
+    h += r.list.map(function (x) {
+      const mid = x.temp ? '临时工（没有年假、病假）' :
+        '年假 剩 <b>' + x.alLeft + '</b> / 共 ' + x.alTotal + (x.alPending ? '（待批准 ' + x.alPending + '）' : '') +
+        '<br>病假 剩 <b>' + x.mcLeft + '</b> / 共 ' + x.mcTotal;
+      return '<div class="trow">' + nameCell(x.name) + '<span class="tmid">' + mid +
+             (x.unpaid ? '<br><span class="tsmall">无薪假已用 ' + x.unpaid + ' 天</span>' : '') +
+             '</span></div>';
+    }).join('');
+    $('teamList').innerHTML = h;
+  }
+
+  function renderPerson(r) {
+    let h = '<div class="mnav"><button class="mini" data-back="1">‹ 返回</button>' +
+            '<span>' + esc(r.name) + '　' + esc(r.ym) + '</span><span></span></div>';
+    if (!r.days.length) h += '<div class="lnote">这个月还没有资料</div>';
+    h += r.days.map(function (x) {
+      let mid = '<span class="tag" style="background:' + (TAG[x.code] || '#eeeeee') + '">' +
+                esc(x.code || '未排') + '</span>' + esc(x.time);
+      if (x.absent) mid += '<br><span class="red">缺勤（没有打卡）</span>';
+      x.recs.forEach(function (c) {
+        mid += '<br>🕒 ' + esc(c.time) +
+               (c.late > 0 ? '　<span class="red">迟到 ' + c.late + '</span>' : '') +
+               (c.early > 0 ? '　<span class="red">早退 ' + c.early + '</span>' : '') +
+               (c.extra > 0 ? '　加班 ' + c.extra + '（' + esc(c.st || '?') + '）' : '') +
+               (c.note ? '<br><span class="tsmall">' + esc(c.note) + '</span>' : '');
+      });
+      return '<div class="trow"><span class="tname">' + esc(x.date) + '（' + esc(x.wk) + '）</span>' +
+             '<span class="tmid">' + mid + '</span></div>';
+    }).join('');
+    $('teamList').innerHTML = h;
+  }
+
+  function teamClick(ev) {
+    const n = ev.target.closest('[data-p]');
+    if (n) { loadTeam('person', { name: n.dataset.p }); return; }
+    const y = ev.target.closest('[data-ym]');
+    if (y) { teamYm = y.dataset.ym; loadTeam('month'); return; }
+    if (ev.target.closest('[data-back]')) loadTeam('month');
+  }
+
+  // ----- 请假申请 -----
+  function pad(n) { return ('0' + n).slice(-2); }
+  function todayStr() {
+    const d = new Date();
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+  }
+
+  function leaveMsg(html, cls) {
+    $('leaveMsg').innerHTML = html;
+    $('leaveMsg').className = cls || '';
+  }
+
+  function setupLeave(r) {
+    if (r.type === '临时') {          // 临时工只能申请无薪假
+      Array.prototype.slice.call($('lvKind').options).forEach(function (o) {
+        if (o.value !== '无薪') o.remove();
+      });
+    }
+    $('lvFrom').value = todayStr();
+    $('lvTo').value = todayStr();
+    $('leaveBox').classList.remove('hidden');
+  }
+
+  // 照片缩小到最长 1280 像素，上传比较快
+  function shrinkImage(file) {
+    return new Promise(function (resolve, reject) {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = function () {
+        const max = 1280;
+        let w = img.width, h = img.height;
+        if (w > max || h > max) {
+          const k = max / Math.max(w, h);
+          w = Math.round(w * k); h = Math.round(h * k);
+        }
+        const c = document.createElement('canvas');
+        c.width = w; c.height = h;
+        c.getContext('2d').drawImage(img, 0, 0, w, h);
+        URL.revokeObjectURL(url);
+        resolve(c.toDataURL('image/jpeg', 0.75));
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); reject(); };
+      img.src = url;
+    });
+  }
+
+  async function sendLeave() {
+    const kind = $('lvKind').value, from = $('lvFrom').value, to = $('lvTo').value;
+    if (!from || !to) return leaveMsg('❌ 请选择开始和结束日期', 'err');
+    if (to < from)    return leaveMsg('❌ 结束日期不能早过开始日期', 'err');
+    if (!$('lvReason').value.trim()) return leaveMsg('❌ 请填写请假原因', 'err');
+    if (from.slice(0, 4) !== to.slice(0, 4)) return leaveMsg('❌ 不能跨年申请，请分两次申请', 'err');
+    if (kind === 'MC' && !photoData) return leaveMsg('❌ 病假一定要上传医生证明照片', 'err');
+
+    $('btnLeave').disabled = true;
+    leaveMsg('⏳ 正在送出…');
+    try {
+      const r = await callApi('leave', {
+        kind: kind, from: from, to: to, reason: $('lvReason').value,
+        photo: kind === 'MC' ? photoData : ''
+      }, 60000);
+      if (!r.ok) return leaveMsg('❌ ' + esc(r.error), 'err');
+      leaveMsg('✅ ' + esc(r.msg), 'ok');
+      $('lvReason').value = '';
+      $('lvPhoto').value = '';
+      photoData = '';
+      $('photoPreview').classList.add('hidden');
+      if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+      if (!$('myLeaveList').classList.contains('hidden')) loadMyLeave();   // 我的假期有打开就顺便更新
+    } catch (e) {
+      leaveMsg('❌ ' + esc(e.message), 'err');
+    } finally {
+      $('btnLeave').disabled = false;
+    }
+  }
+
+  // ----- 换班 / 换休 -----
+  let swapBody = null;   // 检查过、等「确定送出」的申请
+
+  function dayStr(k) {
+    const d = new Date();
+    d.setDate(d.getDate() + k);
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+  }
+
+  function setupSwap(r) {
+    if (r.type === '临时') return;          // 临时工不能换班
+    $('swD1').value = dayStr(2);
+    $('swD2').value = dayStr(2);
+    $('swapBox').classList.remove('hidden');
+    loadSwap();                             // 先读一次：有人找我换，就显示红色数字
+  }
+
+  function toggleSwap() {
+    const hide = $('swapWrap').classList.toggle('hidden');
+    $('btnSwapToggle').textContent = hide ? '打开' : '收起';
+    if (!hide) loadSwap();
+  }
+
+  function setSwapCount(n) {
+    $('swapCount').textContent = n;
+    $('swapCount').classList.toggle('hidden', !(n > 0));
+  }
+
+  function swapMsg(html, cls) {
+    $('swapMsg').innerHTML = html;
+    $('swapMsg').className = cls || '';
+  }
+
+  // 改了类型 / 对象 / 日期 → 要重新检查
+  function swapReset() {
+    swapBody = null;
+    swapMsg('');
+    const off = $('swKind').value === '换休';
+    $('swD2Fld').classList.toggle('hidden', !off);
+    $('swD1Label').textContent = off ? '我想休息的日子（我上班、他 off）' : '日期';
+  }
+
+  // 一笔换班的说明
+  function swapDesc(x) {
+    return '<div class="ptitle">🔁 ' + esc(x.kind) + '　' + esc(x.dates) + '</div>' +
+           '<div class="pinfo">' + esc(x.a) + ' ⇄ ' + esc(x.b) +
+           '<br>原本：' + esc(x.a) + ' ' + esc(x.aText) +
+           '<br>原本：' + esc(x.b) + ' ' + esc(x.bText) +
+           (x.reason ? '<br>原因：' + esc(x.reason) : '') + '</div>';
+  }
+
+  async function loadSwap() {
+    $('swapMine').textContent = '载入中…';
+    try {
+      const r = await callApi('swap', { op: 'info' });
+      if (!r.ok) { $('swapMine').textContent = r.error; return; }
+      setSwapCount(r.toMe.length);
+      $('swHint').textContent = '要提早 ' + r.ahead + ' 天申请。对方同意后，再给老板批准。';
+
+      const cur = $('swWith').value;
+      $('swWith').innerHTML = '<option value="">（请选择）</option>' + r.mates.map(function (n) {
+        return '<option value="' + esc(n) + '">' + esc(n) + '</option>';
+      }).join('');
+      $('swWith').value = cur;
+
+      let h = '';
+      if (r.toMe.length) {
+        h += '<div class="psub">🙋 等你回复（' + r.toMe.length + '）</div>';
+        h += r.toMe.map(function (x) {
+          const attr = ' data-row="' + x.row + '" data-id="' + x.id + '" data-name="' + esc(x.a) + '"';
+          return '<div class="pitem">' + swapDesc(x) + '<div class="pbtns">' +
+                 '<button class="yes"' + attr + ' data-sr="yes">✅ 同意</button>' +
+                 '<button class="no"' + attr + ' data-sr="no">❌ 不同意</button></div></div>';
+        }).join('');
+      }
+      $('swapToMe').innerHTML = h;
+
+      $('swapMine').innerHTML = r.mine.length ? r.mine.map(function (x) {
+        return '<div class="pitem">' + swapDesc(x) + '<div class="pinfo">状态：<b>' + esc(x.status) + '</b>' +
+               (x.by ? '（' + esc(x.by) + '）' : '') + '</div></div>';
+      }).join('') : '<div class="lnote">最近 30 天没有换班</div>';
+    } catch (e) {
+      $('swapMine').textContent = '读不到资料：' + e.message;
+    }
+  }
+
+  // 第一次按：先检查，给员工看换完的样子
+  async function checkSwap() {
+    const kind = $('swKind').value;
+    const body = { kind: kind, with: $('swWith').value, d1: $('swD1').value,
+                   d2: kind === '换休' ? $('swD2').value : '', reason: $('swReason').value };
+    if (!body.with) return swapMsg('❌ 请选择要跟谁换', 'err');
+    if (!body.d1 || (kind === '换休' && !body.d2)) return swapMsg('❌ 请选择日期', 'err');
+    $('btnSwap').disabled = true;
+    swapBody = null;
+    swapMsg('⏳ 正在检查班表…');
+    try {
+      const r = await callApi('swap', Object.assign({ op: 'check' }, body), 60000);
+      if (!r.ok) return swapMsg('❌ ' + esc(r.error), 'err');
+      swapBody = body;
+      swapMsg('<div class="pinfo">换完会变成这样：<br>' + esc(r.preview).replace(/\n/g, '<br>') + '</div>' +
+              '<div class="pbtns"><button class="yes" id="swGo">✅ 确定送出</button>' +
+              '<button class="gray" id="swNo">取消</button></div>');
+    } catch (e) {
+      swapMsg('❌ ' + esc(e.message), 'err');
+    } finally {
+      $('btnSwap').disabled = false;
+    }
+  }
+
+  // 按「确定送出」
+  async function sendSwap() {
+    if (!swapBody) return;
+    const body = swapBody;
+    swapBody = null;
+    swapMsg('⏳ 正在送出…');
+    try {
+      const r = await callApi('swap', Object.assign({ op: 'apply' }, body), 60000);
+      if (!r.ok) return swapMsg('❌ ' + esc(r.error), 'err');
+      swapMsg('✅ ' + esc(r.msg), 'ok');
+      $('swReason').value = '';
+      if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+      loadSwap();
+    } catch (e) {
+      swapMsg('❌ ' + esc(e.message), 'err');
+    }
+  }
+
+  // 同事找我换：同意 / 不同意
+  async function swapReplyClick(ev) {
+    const b = ev.target.closest('button[data-sr]');
+    if (!b) return;
+    const yes = b.dataset.sr === 'yes';
+    const sure = await askYes(yes ? '确定同意跟 ' + b.dataset.name + ' 换？同意后会交给老板批准'
+                                  : '确定不同意跟 ' + b.dataset.name + ' 换？');
+    if (!sure) return;
+    const item = b.closest('.pitem');
+    const all = item.querySelectorAll('button');
+    all.forEach(function (x) { x.disabled = true; });
+    try {
+      const r = await callApi('swap', { op: 'reply', row: Number(b.dataset.row), id: Number(b.dataset.id),
+                                        decision: b.dataset.sr }, 60000);
+      if (!r.ok) throw new Error(r.error);
+      item.innerHTML = '<div class="' + (yes ? 'ok' : 'err') + '">' + esc(r.msg) + '</div>';
+      setSwapCount(Number($('swapCount').textContent) - 1);
+    } catch (e) {
+      all.forEach(function (x) { x.disabled = false; });
+      item.insertAdjacentHTML('beforeend', '<div class="err">❌ ' + esc(e.message) + '</div>');
+    }
+  }
+
+  // 老板：「👑 待批准」里面的换班
+  function renderBossSwap(list) {
+    let h = '<div class="psub">🔁 换班（' + list.length + '）</div>';
+    if (!list.length) return h + '<div class="lnote">没有待批准的换班</div>';
+    list.forEach(function (x) {
+      h += '<div class="pitem">' + swapDesc(x) +
+           pbtns('swap', { row: x.row, id: x.id, name: x.a + ' 跟 ' + x.b }, '拒绝') + '</div>';
+    });
+    return h;
+  }
+
+  async function loadBossSwap(n) {
+    const box = document.createElement('div');
+    box.innerHTML = '<div class="psub">🔁 换班</div><div class="lnote">载入中…</div>';
+    $('bossList').appendChild(box);
+    try {
+      const s = await callApi('swap', { op: 'boss' });
+      if (!s.ok) throw new Error(s.error);
+      setBossCount(n + s.swaps.length);
+      box.innerHTML = renderBossSwap(s.swaps);
+    } catch (e) {
+      box.innerHTML = '<div class="psub">🔁 换班</div><div class="err">读不到：' + esc(e.message) + '</div>';
+    }
+  }
+
+  async function decideSwap(b) {
+    const yes = b.dataset.d === 'yes';
+    const sure = await askYes((yes ? '确定批准 ' : '确定拒绝 ') + b.dataset.name + ' 的换班？' +
+                              (yes ? '\n（会自动改月班表）' : ''));
+    if (!sure) return;
+    const item = b.closest('.pitem');
+    const all = item.querySelectorAll('button');
+    all.forEach(function (x) { x.disabled = true; });
+    try {
+      const r = await callApi('swap', { op: 'decide', row: Number(b.dataset.row), id: Number(b.dataset.id),
+                                        decision: b.dataset.d }, 60000);
+      if (!r.ok) throw new Error(r.error);
+      item.innerHTML = '<div class="' + (yes ? 'ok' : 'err') + '">' + esc(r.msg) + '</div>';
+      setBossCount(Number($('bossCount').textContent) - 1);
+      if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+    } catch (e) {
+      all.forEach(function (x) { x.disabled = false; });
+      item.insertAdjacentHTML('beforeend', '<div class="err perr">❌ ' + esc(e.message) + '</div>');
+    }
+  }
+
+  $('btnSwapToggle').onclick = toggleSwap;
+
+  // ----- 我的工资单：只列已发布的月份，按「发给我」→ Bot 传 PDF -----
+  function rm(x) {
+    return Number(x).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  }
+
+  function togglePay() {
+    const hide = $('payList').classList.toggle('hidden');
+    $('btnPay').textContent = hide ? '打开' : '收起';
+    if (!hide) loadPay();
+  }
+
+  async function loadPay() {
+    $('payList').textContent = '载入中…';
+    $('btnPay').disabled = true;
+    try {
+      const r = await callApi('mypay', { op: 'list' });
+      if (!r.ok) { $('payList').textContent = r.error; return; }
+      if (!r.list.length) {
+        $('payList').innerHTML = '<div class="lnote">还没有已发布的工资单。老板发布后，这里就看得到。</div>';
+        return;
+      }
+      $('payList').innerHTML = r.list.map(function (x) {
+        return '<div class="pitem">' +
+               '<div class="ptitle">' + esc(x.title) +
+               (x.fixed ? '　<span class="tsmall">🔁 已更正</span>' : '') + '</div>' +
+               '<div class="pinfo">应发 RM ' + rm(x.gross) + '　扣供款 RM ' + rm(x.ded) +
+               '<br>实发 <b style="font-size:18px">RM ' + rm(x.net) + '</b></div>' +
+               '<div class="pbtns"><button class="yes" data-pay="' + esc(x.ym) + '">📄 发给我</button></div>' +
+               '</div>';
+      }).join('') + '<div class="lnote">明细（加班、扣款、假期）请看 PDF。</div>';
+    } catch (e) {
+      $('payList').textContent = '读不到工资单：' + e.message;
+    } finally {
+      $('btnPay').disabled = false;
+    }
+  }
+
+  async function payClick(ev) {
+    const b = ev.target.closest('button[data-pay]');
+    if (!b) return;
+    const item = b.closest('.pitem');
+    const old = item.querySelector('.pmsg');
+    if (old) old.remove();
+    b.disabled = true;
+    b.textContent = '⏳ 正在发送…';
+    try {
+      const r = await callApi('mypay', { op: 'send', ym: b.dataset.pay }, 60000);
+      if (!r.ok) throw new Error(r.error);
+      item.insertAdjacentHTML('beforeend', '<div class="ok pmsg">✅ ' + esc(r.msg) + '</div>');
+      if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+    } catch (e) {
+      item.insertAdjacentHTML('beforeend', '<div class="err pmsg">❌ ' + esc(e.message) + '</div>');
+    } finally {
+      b.disabled = false;
+      b.textContent = '📄 发给我';
+    }
+  }
+
+  $('btnPay').onclick  = togglePay;
+  $('payList').onclick = payClick;
+  $('btnSwap').onclick = checkSwap;
+  $('swapToMe').onclick = swapReplyClick;
+  $('swapMsg').onclick = function (ev) {
+    if (ev.target.id === 'swGo') sendSwap();
+    else if (ev.target.id === 'swNo') swapReset();
+  };
+  ['swKind', 'swWith', 'swD1', 'swD2'].forEach(function (id) { $(id).onchange = swapReset; });
+
+  // ----- 认人成功后显示打卡画面 -----
+  function enterApp(r) {
+    $('hello').innerHTML = '你好，<b>' + esc(r.name) + '</b>（' + esc(r.role) + '）';
+    helpAfter = r.helpAfter || 3;
+    setStatus(r.clockedIn, r.inTime);
+    $('btnPhone').classList.add('hidden');
+    $('punchRow').classList.remove('hidden');
+    show('请按下面的按钮打卡');
+    $('shiftBox').classList.remove('hidden');
+    if (r.role === '老板') {           // 只有老板看得到「待批准」
+      $('bossBox').classList.remove('hidden');
+      loadBoss();
+      $('fixBox').classList.remove('hidden');
+      $('fxDate').value = todayStr();
+      $('fxTime').value = nowTime();
+      loadFix();
+      $('teamBox').classList.remove('hidden');
+    }
+    $('myLeaveBox').classList.remove('hidden');
+    $('payBox').classList.remove('hidden');
+    setupLeave(r);
+    setupSwap(r);
+    $('locBox').classList.remove('hidden');
+  }
+
+  async function start() {
+    if (!tg.initData) {
+      show('请从 Telegram 的 @yiwanhao_Bot 打开这个 App', 'err');
+      return;
+    }
+    try {
+      let r = await callApi('whoami');
+      if (r.ok && r.registered === undefined) {   // 后台回的不是「认人」的答案（多半刚更新部署）→ 等 1.5 秒再问一次
+        await new Promise(function (ok) { setTimeout(ok, 1500); });
+        r = await callApi('whoami');
+      }
+      if (!r.ok) return show(esc(r.error), 'err');
+      if (r.registered) return enterApp(r);
+      if (r.registered !== false) return show('后台刚更新，请关掉 App 再打开一次', 'err');
+      show('第一次使用，请分享你的电话号码，让系统认出你。');
+      $('btnPhone').classList.remove('hidden');
+    } catch (e) {
+      show('连不上后台：' + esc(e.message), 'err');
+    }
+  }
+
+  $('btnPhone').onclick = function () {
+    tg.requestContact(async function (shared, data) {
+      if (!shared || !data || !data.response) return show('你没有分享电话，绑定未完成。', 'err');
+      show('正在验证…');
+      try {
+        const r = await callApi('register', { contact: data.response });
+        if (!r.ok) return show(esc(r.error), 'err');
+        enterApp(r);
+      } catch (e) {
+        show('连不上后台：' + esc(e.message), 'err');
+      }
+    });
+  };
+
+  $('btnLeaveToggle').onclick = function () {
+    const hide = $('leaveForm').classList.toggle('hidden');
+    this.textContent = hide ? '打开' : '收起';
+  };
+  $('lvKind').onchange = function () {
+    $('lvPhotoFld').classList.toggle('hidden', this.value !== 'MC');
+  };
+  $('lvFrom').onchange = function () {
+    if (!$('lvTo').value || $('lvTo').value < this.value) $('lvTo').value = this.value;
+  };
+  $('lvPhoto').onchange = function () {
+    const f = this.files && this.files[0];
+    photoData = '';
+    $('photoPreview').classList.add('hidden');
+    if (!f) return;
+    leaveMsg('⏳ 正在处理照片…');
+    shrinkImage(f).then(function (d) {
+      photoData = d;
+      $('photoPreview').src = d;
+      $('photoPreview').classList.remove('hidden');
+      leaveMsg('');
+    }).catch(function () {
+      leaveMsg('❌ 照片读不到，请重新选一张', 'err');
+    });
+  };
+
+  $('btnIn').onclick      = function () { punch('上班'); };
+  $('btnOut').onclick     = function () { punch('下班'); };
+  $('btnHelp').onclick    = askHelp;
+  $('btnShift').onclick   = toggleShifts;
+  $('btnMyLeave').onclick = toggleMyLeave;
+  $('btnBoss').onclick    = toggleBoss;
+  $('bossList').onclick   = function (ev) {
+    const a = ev.target.closest('a[data-link]');
+    if (a) { ev.preventDefault(); tg.openLink(a.dataset.link); return; }
+    const b = ev.target.closest('button[data-t]');
+    if (b) decide(b);
+  };
+  $('btnFix').onclick     = toggleFix;
+  $('alertList').onclick  = alertClick;
+  $('fxName').onchange    = function () { fixHint(true); };
+  $('btnFixGo').onclick   = sendFix;
+  $('btnTeam').onclick    = toggleTeam;
+  $('teamList').onclick   = teamClick;
+  Array.prototype.forEach.call(document.querySelectorAll('#teamWrap .tab'), function (b) {
+    b.onclick = function () { loadTeam(b.dataset.v); };
+  });
+  $('btnLeave').onclick   = sendLeave;
+  $('btnLocToggle').onclick = function () {
+    const hide = $('locWrap').classList.toggle('hidden');
+    this.textContent = hide ? '打开' : '收起';
+  };
+  $('btnLocTest').onclick = runLocTest;
+  $('locResult').onclick  = function (ev) {
+    const a = ev.target.closest('a[data-map]');
+    if (a) { ev.preventDefault(); tg.openLink('https://maps.google.com/?q=' + a.dataset.map); }
+  };
+
+  start();
+</script>
+</body>
+</html>    
