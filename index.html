@@ -614,7 +614,7 @@
       if (!r.ok) { $('bossList').textContent = r.error; return; }
       setBossCount(r.leaves.length + r.ots.length);
       renderBoss(r);
-      loadBossSwap(r.leaves.length + r.ots.length);
+     loadBossSwap(r.leaves.length + r.ots.length).then(loadBossAdv);
     } catch (e) {
       $('bossList').textContent = '读不到资料：' + e.message;
     } finally {
