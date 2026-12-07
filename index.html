@@ -188,7 +188,36 @@
     <div id="payList" class="hidden">载入中…</div>
   </div>
 
-  <div class="card box hidden" id="leaveBox">
+  <div class="card box hidden" id="advBox">
+    <h2>💸 预支工资 <button class="mini" id="btnAdv">打开</button></h2>
+    <div id="advWrap" class="hidden">
+      <div id="advInfo">载入中…</div>
+      <div id="advForm" class="hidden">
+        <div class="fld">
+          <label>预支金额（RM）</label>
+          <input type="number" id="advAmt" inputmode="decimal" min="1" step="0.01">
+          <div class="lnote" id="advMax"></div>
+        </div>
+        <div class="fld">
+          <label>原因（可以不填）</label>
+          <textarea id="advReason" rows="2" maxlength="200"></textarea>
+        </div>
+        <div class="fld">
+          <label>银行</label>
+          <select id="advBank"></select>
+        </div>
+        <div class="fld">
+          <label>银行户口号码</label>
+          <input type="text" id="advAcct" inputmode="numeric" maxlength="25">
+          <div class="lnote">⚠️ 户口名字一定要是<b>你自己的名字</b>（跟员工名单一样），不然老板不会转账。</div>
+        </div>
+        <button id="btnAdvGo" style="margin-top:14px;background:#16a085">送出申请</button>
+      </div>
+      <div id="advMsg" style="margin-top:10px;font-size:15px"></div>
+      <div class="psub">📋 我的预支记录</div>
+      <div id="advMine"></div>
+    </div>
+  </div>  <div class="card box hidden" id="leaveBox">
     <h2>📝 请假申请 <button class="mini" id="btnLeaveToggle">打开</button></h2>
     <div id="leaveForm" class="hidden">
       <div class="fld">
@@ -643,6 +672,7 @@
 
   async function decide(b) {
     if (b.dataset.t === 'swap') return decideSwap(b);
+        if (b.dataset.t === 'adv') return decideAdv(b);
     const yes = b.dataset.d === 'yes';
     const what = b.dataset.t === 'leave' ? '请假' : '加班';
     const sure = await askYes((yes ? '确定批准 ' : '确定不批准 ') + b.dataset.name + ' 的这笔' + what + '？');
@@ -1142,7 +1172,7 @@
     return h;
   }
 
-  async function loadBossSwap(n) {
+   async function loadBossSwap(n) {
     const box = document.createElement('div');
     box.innerHTML = '<div class="psub">🔁 换班</div><div class="lnote">载入中…</div>';
     $('bossList').appendChild(box);
@@ -1151,12 +1181,12 @@
       if (!s.ok) throw new Error(s.error);
       setBossCount(n + s.swaps.length);
       box.innerHTML = renderBossSwap(s.swaps);
+      return n + s.swaps.length;
     } catch (e) {
       box.innerHTML = '<div class="psub">🔁 换班</div><div class="err">读不到：' + esc(e.message) + '</div>';
+      return n;
     }
-  }
-
-  async function decideSwap(b) {
+  } async function decideSwap(b) {
     const yes = b.dataset.d === 'yes';
     const sure = await askYes((yes ? '确定批准 ' : '确定拒绝 ') + b.dataset.name + ' 的换班？' +
                               (yes ? '\n（会自动改月班表）' : ''));
@@ -1247,7 +1277,171 @@
   };
   ['swKind', 'swWith', 'swD1', 'swD2'].forEach(function (id) { $(id).onchange = swapReset; });
 
-    // ----- 认人成功后显示打卡画面 -----
+   // ----- 预支工资（员工）+ 老板处理 -----
+  const BANKS = ['Maybank', 'CIMB Bank', 'Public Bank', 'RHB Bank', 'Hong Leong Bank', 'AmBank', 'Bank Islam',
+                 'Bank Rakyat', 'BSN', 'Alliance Bank', 'Affin Bank', 'UOB', 'OCBC', 'HSBC', 'Standard Chartered',
+                 'Agrobank', 'GXBank', '其他'];
+
+  function setupAdv(r) {
+    if (r.type === '临时') return;          // 临时工不能预支
+    $('advBank').innerHTML = '<option value="">（请选择）</option>' + BANKS.map(function (b) {
+      return '<option value="' + esc(b) + '">' + esc(b) + '</option>';
+    }).join('');
+    $('advBox').classList.remove('hidden');
+  }
+
+  function toggleAdv() {
+    const hide = $('advWrap').classList.toggle('hidden');
+    $('btnAdv').textContent = hide ? '打开' : '收起';
+    if (!hide) loadAdv();
+  }
+
+  function advMsg(html, cls) {
+    $('advMsg').innerHTML = html;
+    $('advMsg').className = cls || '';
+  }
+
+  async function loadAdv() {
+    $('advInfo').textContent = '载入中…';
+    $('advForm').classList.add('hidden');
+    $('btnAdv').disabled = true;
+    try {
+      const r = await callApi('advance', { op: 'info' });
+      if (!r.ok) { $('advInfo').textContent = r.error; return; }
+      $('advInfo').innerHTML = '<div class="pinfo">' + esc(r.msg) + '</div>';
+      $('advMax').innerHTML = '最高可以预支：<b>RM ' + rm(r.max) + '</b>（月薪的一半）';
+      $('advAmt').max = r.max;
+      if (!$('advBank').value && r.bank) $('advBank').value = r.bank;
+      if (!$('advAcct').value && r.acct) $('advAcct').value = r.acct;
+      $('advForm').classList.toggle('hidden', !r.can);
+      $('advMine').innerHTML = r.list.length ? r.list.map(function (x) {
+        return '<div class="pitem"><div class="ptitle">' + esc(x.month) + '　RM ' + rm(x.amount) + '</div>' +
+               '<div class="pinfo">状态：<b>' + esc(x.status) + '</b>' + (x.by ? '（' + esc(x.by) + '）' : '') +
+               (x.paidAt ? '<br>入账：' + esc(x.paidAt) : '') +
+               '<br><small>申请时间 ' + esc(x.applied) + '</small></div></div>';
+      }).join('') : '<div class="lnote">还没有预支记录</div>';
+    } catch (e) {
+      $('advInfo').textContent = '读不到资料：' + e.message;
+    } finally {
+      $('btnAdv').disabled = false;
+    }
+  }
+
+  async function sendAdv() {
+    const amt = Number($('advAmt').value), max = Number($('advAmt').max);
+    const bank = $('advBank').value, acct = $('advAcct').value.replace(/[\s-]/g, '');
+    if (!(amt > 0)) return advMsg('❌ 请填预支金额', 'err');
+    if (max && amt > max) return advMsg('❌ 最多只能预支 RM ' + rm(max), 'err');
+    if (!bank) return advMsg('❌ 请选择银行', 'err');
+    if (!/^\d{6,20}$/.test(acct)) return advMsg('❌ 户口号码只能是数字（6 到 20 位）', 'err');
+    const sure = await askYes('确定申请预支 RM ' + rm(amt) + '？\n' + bank + '　' + acct + '\n（户口名字要是你自己的名字）');
+    if (!sure) return;
+    $('btnAdvGo').disabled = true;
+    advMsg('⏳ 正在送出…');
+    try {
+      const r = await callApi('advance', { op: 'apply', amount: amt, reason: $('advReason').value,
+                                           bank: bank, acct: acct }, 60000);
+      if (!r.ok) return advMsg('❌ ' + esc(r.error), 'err');
+      advMsg('✅ ' + esc(r.msg), 'ok');
+      $('advAmt').value = '';
+      $('advReason').value = '';
+      if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+      loadAdv();
+    } catch (e) {
+      advMsg('❌ ' + esc(e.message), 'err');
+    } finally {
+      $('btnAdvGo').disabled = false;
+    }
+  }
+
+  // 老板：「👑 待批准」里面的预支
+  function renderBossAdvItem(x) {
+    const attr = ' data-t="adv" data-row="' + x.row + '" data-id="' + x.id + '" data-name="' + esc(x.name) +
+                 '" data-amt="' + x.amount + '"';
+    let h = '<div class="pitem"><div class="ptitle">💸 ' + esc(x.name) + '　预支 RM ' + rm(x.amount) + '</div>' +
+            '<div class="pinfo">' + (x.reason ? '原因：' + esc(x.reason) + '<br>' : '') +
+            '最高可预支 RM ' + rm(x.max) + '　<small>申请时间 ' + esc(x.applied) + '</small>';
+    if (x.status === '已接受') {
+      h += '<br>✅ 已接受（' + esc(x.by) + '），请转账到：<br><b>' + esc(x.bank) + '　' + esc(x.acct) + '</b>' +
+           '<br>户口名字要是：<b>' + esc(x.name) + '</b></div>' +
+           '<div class="pbtns"><button class="gray" data-copy="' + esc(x.acct) + '">📋 复制户口号码</button>' +
+           '<button class="yes"' + attr + ' data-d="paid">💸 已转账</button></div></div>';
+    } else {
+      h += '<br>银行：' + esc(x.bank) + '　' + esc(x.acct) + '</div>' +
+           '<div class="pbtns"><button class="yes"' + attr + ' data-d="yes">✅ 接受</button>' +
+           '<button class="no"' + attr + ' data-d="no">❌ 拒绝</button></div></div>';
+    }
+    return h;
+  }
+
+  async function loadBossAdv(n) {
+    const box = document.createElement('div');
+    box.innerHTML = '<div class="psub">💸 预支</div><div class="lnote">载入中…</div>';
+    $('bossList').appendChild(box);
+    try {
+      const s = await callApi('advance', { op: 'boss' });
+      if (!s.ok) throw new Error(s.error);
+      setBossCount(n + s.list.length);
+      box.innerHTML = '<div class="psub">💸 预支工资（' + s.list.length + '）</div>' +
+        (s.list.length ? s.list.map(renderBossAdvItem).join('') : '<div class="lnote">没有要处理的预支</div>');
+    } catch (e) {
+      box.innerHTML = '<div class="psub">💸 预支</div><div class="err">读不到：' + esc(e.message) + '</div>';
+    }
+  }
+
+  async function decideAdv(b) {
+    const d = b.dataset.d;
+    const sure = await askYes({ yes: '确定接受 ', no: '确定拒绝 ', paid: '确定已经转账给 ' }[d] + b.dataset.name +
+      ' 的预支 RM ' + rm(b.dataset.amt) + '？' +
+      (d === 'paid' ? '\n（会通知他「款项已入」，并记进每月调整，那个月工资扣回）' : ''));
+    if (!sure) return;
+    const item = b.closest('.pitem');
+    const all = item.querySelectorAll('button');
+    all.forEach(function (x) { x.disabled = true; });
+    const old = item.querySelector('.perr');
+    if (old) old.remove();
+    try {
+      const r = await callApi('advance', { op: 'decide', row: Number(b.dataset.row), id: Number(b.dataset.id),
+                                           decision: d }, 60000);
+      if (!r.ok) throw new Error(r.error);
+      if (d === 'yes' && r.item) {          // 接受了：换成「请转账 + 已转账」的样子
+        const tmp = document.createElement('div');
+        tmp.innerHTML = renderBossAdvItem(r.item);
+        const nw = tmp.firstElementChild;
+        nw.insertAdjacentHTML('afterbegin', '<div class="ok">' + esc(r.msg) + '</div>');
+        item.replaceWith(nw);
+      } else {
+        item.innerHTML = '<div class="' + (d === 'no' ? 'err' : 'ok') + '">' + esc(r.msg) + '</div>';
+        setBossCount(Number($('bossCount').textContent) - 1);
+      }
+      if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+    } catch (e) {
+      all.forEach(function (x) { x.disabled = false; });
+      item.insertAdjacentHTML('beforeend', '<div class="err perr">❌ ' + esc(e.message) + '</div>');
+    }
+  }
+
+  // 复制户口号码
+  function copyText(t, b) {
+    const done = function () {
+      b.textContent = '✅ 已复制';
+      setTimeout(function () { b.textContent = '📋 复制户口号码'; }, 1500);
+    };
+    const old = function () {
+      const x = document.createElement('textarea');
+      x.value = t;
+      document.body.appendChild(x);
+      x.select();
+      try { document.execCommand('copy'); } catch (e) {}
+      x.remove();
+      done();
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(done, old);
+    else old();
+  }
+
+  $('btnAdv').onclick   = toggleAdv;
+  $('btnAdvGo').onclick = sendAdv;   // ----- 认人成功后显示打卡画面 -----
   function enterApp(r) {
     $('hello').innerHTML = '你好，<b>' + esc(r.name) + '</b>（' + esc(r.role) + '）';
     helpAfter = r.helpAfter || 3;
@@ -1274,6 +1468,7 @@
     $('payBox').classList.remove('hidden');
     setupLeave(r);
     setupSwap(r);
+        setupAdv(r);
     $('locBox').classList.remove('hidden');
   } async function start() {
     if (!tg.initData) {
@@ -1345,6 +1540,8 @@
   $('bossList').onclick   = function (ev) {
     const a = ev.target.closest('a[data-link]');
     if (a) { ev.preventDefault(); tg.openLink(a.dataset.link); return; }
+        const cp = ev.target.closest('button[data-copy]');
+    if (cp) { copyText(cp.dataset.copy, cp); return; }
     const b = ev.target.closest('button[data-t]');
     if (b) decide(b);
   };
