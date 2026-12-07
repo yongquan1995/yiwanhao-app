@@ -67,6 +67,7 @@
   .st { padding: 2px 8px; border-radius: 6px; font-size: 13px; color: #333; white-space: nowrap; }
   .st.on { background: #c9f1c9; }  .st.miss { background: #fbc4c4; }
   .st.wait { background: #e4e4e4; }  .st.done { background: #cfe6fb; }  .st.rest { background: #f0f0f0; }
+    .st.auto { background: #e6d9fb; }
   .mnav { display: flex; justify-content: space-between; align-items: center; margin: 10px 0 4px; font-weight: bold; }
   .tsum { font-size: 13px; opacity: .8; margin: 8px 0 2px; }
   .red { color: #d33; font-weight: bold; }
@@ -1246,14 +1247,19 @@
   };
   ['swKind', 'swWith', 'swD1', 'swD2'].forEach(function (id) { $(id).onchange = swapReset; });
 
-  // ----- 认人成功后显示打卡画面 -----
+    // ----- 认人成功后显示打卡画面 -----
   function enterApp(r) {
     $('hello').innerHTML = '你好，<b>' + esc(r.name) + '</b>（' + esc(r.role) + '）';
     helpAfter = r.helpAfter || 3;
-    setStatus(r.clockedIn, r.inTime);
     $('btnPhone').classList.add('hidden');
-    $('punchRow').classList.remove('hidden');
-    show('请按下面的按钮打卡');
+    if (r.noPunch) {                   // 免打卡：不显示上下班按钮
+      $('status').textContent = '你是免打卡：照月班表自动算上下班';
+      show('你不用打卡 👍<br><small>系统每天会照月班表，自动帮你记上班、下班。</small>');
+    } else {
+      setStatus(r.clockedIn, r.inTime);
+      $('punchRow').classList.remove('hidden');
+      show('请按下面的按钮打卡');
+    }
     $('shiftBox').classList.remove('hidden');
     if (r.role === '老板') {           // 只有老板看得到「待批准」
       $('bossBox').classList.remove('hidden');
@@ -1269,9 +1275,7 @@
     setupLeave(r);
     setupSwap(r);
     $('locBox').classList.remove('hidden');
-  }
-
-  async function start() {
+  } async function start() {
     if (!tg.initData) {
       show('请从 Telegram 的 @yiwanhao_Bot 打开这个 App', 'err');
       return;
