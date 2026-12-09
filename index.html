@@ -112,6 +112,11 @@
   #btnLocTest { margin-top: 10px; background: #16a085; }
   #locResult { margin-top: 10px; font-size: 15px; line-height: 1.6; }
   #locResult a { color: var(--tg-theme-link-color, #2481cc); }
+    /* ===== 🌟 好分 ===== */
+  .gsbig { font-size: 40px; font-weight: bold; text-align: center; line-height: 1.2; }
+  .gsbig small { font-size: 16px; font-weight: normal; opacity: .7; }
+  .gsstars { text-align: center; font-size: 18px; letter-spacing: 1px; margin-top: 2px; }
+  .gsm { color: #d33; }  .gsp { color: #1a9c4a; }  .gsw { color: #e67e22; }
 </style>
 </head>
 <body>
@@ -188,6 +193,34 @@
     <div id="payList" class="hidden">载入中…</div>
   </div>
 
+   <div class="card box hidden" id="gsBox">
+    <h2>🌟 我的好分 <button class="mini" id="btnGs">打开</button></h2>
+    <div id="gsWrap" class="hidden">载入中…</div>
+  </div>
+
+  <div class="card box hidden" id="gsBossBox">
+    <h2>🌟 好分（扣分 / 加回）<button class="mini" id="btnGsBoss">打开</button></h2>
+    <div id="gsbWrap" class="hidden">
+      <div class="lnote" id="gsbQ">载入中…</div>
+      <div class="fld"><label>员工（括号 = 这季的好分）</label><select id="gsbName"></select></div>
+      <div class="two">
+        <div class="fld"><label>类型</label>
+          <select id="gsbKind"><option>扣分</option><option>加回</option><option>警告</option></select></div>
+        <div class="fld" id="gsbPtsFld"><label>分数</label>
+          <input type="number" id="gsbPts" inputmode="numeric" min="1" max="15" value="1"></div>
+      </div>
+      <div class="fld" id="gsbItemFld"><label>项目</label><select id="gsbItem"></select>
+        <input type="text" id="gsbItem2" class="hidden" placeholder="自己打项目" maxlength="80" style="margin-top:6px"></div>
+      <div class="fld"><label>日期（发生那天）</label><input type="date" id="gsbDate"></div>
+      <div class="fld"><label>原因 / 发生什么事（必填，员工会看到）</label>
+        <textarea id="gsbWhy" rows="2" maxlength="300"></textarea></div>
+      <label style="display:flex;align-items:center;gap:8px;margin-top:10px;font-size:14px;opacity:.8">
+        <input type="checkbox" id="gsbTest" style="width:auto">🧪 测试（员工不会收到，讯息改发给老板们）</label>
+      <button id="btnGsGo" style="margin-top:14px;background:#f39c12">送出</button>
+      <div id="gsbMsg" style="margin-top:10px;font-size:15px"></div>
+      <div id="gsbWho"></div>
+    </div>
+  </div>
   <div class="card box hidden" id="advBox">
     <h2>💸 预支工资 <button class="mini" id="btnAdv">打开</button></h2>
     <div id="advWrap" class="hidden">
@@ -1441,6 +1474,132 @@
   }
 
   $('btnAdv').onclick   = toggleAdv;
+    // ----- 🌟 我的好分（员工）+ 老板扣分 -----
+  let gsData = null;
+  function gsStars(s, full) {
+    return '<span style="color:#f1c40f">' + '★'.repeat(s) + '</span><span style="opacity:.35">' + '☆'.repeat(full - s) + '</span>';
+  }
+  function gsItemsHtml(list) {
+    return list.length ? list.map(function (x) {
+      const cls = x.kind === '扣分' ? 'gsm' : x.kind === '加回' ? 'gsp' : 'gsw';
+      const pts = x.kind === '警告' ? '⚠️ 警告' : (x.pts > 0 ? '+' : '−') + Math.abs(x.pts) + ' 分';
+      return '<div class="pitem"><div class="ptitle"><span class="' + cls + '">' + pts + '</span>　' + esc(x.item) + '</div>' +
+             '<div class="pinfo">' + esc(x.why) + '<br><small>' + esc(x.date) + '　老板：' + esc(x.by) + '</small></div></div>';
+    }).join('') : '<div class="lnote">这季还没有记录 👍</div>';
+  }
+  function gsCard(r) {
+    return '<div class="gsbig">' + r.score + ' <small>/ ' + r.full + '</small></div>' +
+      '<div class="gsstars">' + gsStars(r.score, r.full) + '</div>' +
+      '<div class="lnote" style="text-align:center">这季：' + esc(r.quarter) + '　劳动股份拿：<b>' + esc(r.pct) + '</b></div>';
+  }
+  function setupGs(r) {
+    if (r.role === '老板') { $('gsBossBox').classList.remove('hidden'); return; }
+    if (r.type === '正式') $('gsBox').classList.remove('hidden');
+  }
+
+  // 员工：我的好分
+  function toggleGs() {
+    const hide = $('gsWrap').classList.toggle('hidden');
+    $('btnGs').textContent = hide ? '打开' : '收起';
+    if (!hide) loadGs();
+  }
+  async function loadGs() {
+    $('gsWrap').innerHTML = '载入中…';
+    try {
+      const r = await callApi('goodscore', { op: 'mine' });
+      if (!r.ok) { $('gsWrap').textContent = r.error; return; }
+      if (r.exempt) { $('gsWrap').textContent = '你不用算好分'; return; }
+      $('gsWrap').innerHTML = gsCard(r) +
+        '<div class="lnote">每季 15 分（一个月 5 分）。每少 1 分，这季的劳动股份少 5%；剩 5 分或以下拿安慰奖。' +
+        '表现好，老板可以帮你加回（最多加回到 15 分）。</div>' +
+        '<div class="psub">📋 这季的记录</div>' + gsItemsHtml(r.list);
+    } catch (e) { $('gsWrap').textContent = '读不到资料：' + e.message; }
+  }
+
+  // 老板：扣分 / 加回 / 警告
+  function toggleGsBoss() {
+    const hide = $('gsbWrap').classList.toggle('hidden');
+    $('btnGsBoss').textContent = hide ? '打开' : '收起';
+    if (!hide) loadGsBoss();
+  }
+  function gsFillBoss(r) {
+    gsData = r;
+    $('gsbQ').innerHTML = '这季：' + esc(r.quarter) + '（满分 ' + r.full + '）<br>💰 奖励基金余额：RM ' + esc(r.balanceText);
+    const keep = $('gsbName').value;
+    $('gsbName').innerHTML = '<option value="">（请选择）</option>' + r.people.map(function (p) {
+      return '<option value="' + esc(p.name) + '">' + esc(p.name) + '（' + p.score + '）</option>';
+    }).join('');
+    if (keep) $('gsbName').value = keep;
+  }
+  async function loadGsBoss() {
+    $('gsbQ').textContent = '载入中…';
+    try {
+      const r = await callApi('goodscore', { op: 'boss' });
+      if (!r.ok) { $('gsbQ').textContent = r.error; return; }
+      $('gsbItem').innerHTML = r.items.map(function (x, i) {
+        return '<option value="' + i + '">[' + esc(x.lvl) + '] ' + esc(x.item) + '（' + x.pts + ' 分）</option>';
+      }).join('') + '<option value="other">其他（自己打）</option>';
+      if (!$('gsbDate').value) $('gsbDate').value = todayStr();
+      gsFillBoss(r);
+      gsKind();
+    } catch (e) { $('gsbQ').textContent = '读不到资料：' + e.message; }
+  }
+  function gsKind() {
+    const k = $('gsbKind').value;
+    $('gsbPtsFld').classList.toggle('hidden', k === '警告');
+    $('gsbItemFld').classList.toggle('hidden', k === '加回');
+    if (k === '加回') $('gsbPts').value = 1; else gsItem();
+  }
+  function gsItem() {
+    const v = $('gsbItem').value;
+    $('gsbItem2').classList.toggle('hidden', v !== 'other');
+    if (v !== 'other' && gsData && gsData.items[v]) $('gsbPts').value = gsData.items[v].pts;
+  }
+  async function gsWho() {
+    const n = $('gsbName').value;
+    if (!n) { $('gsbWho').innerHTML = ''; return; }
+    $('gsbWho').innerHTML = '<div class="lnote">载入中…</div>';
+    try {
+      const r = await callApi('goodscore', { op: 'who', name: n });
+      $('gsbWho').innerHTML = r.ok ? '<div class="psub">📋 ' + esc(n) + ' 这季</div>' + gsCard(r) + gsItemsHtml(r.list)
+                                   : '<div class="err">' + esc(r.error) + '</div>';
+    } catch (e) { $('gsbWho').innerHTML = '<div class="err">读不到：' + esc(e.message) + '</div>'; }
+  }
+  function gsMsg(html, cls) { $('gsbMsg').innerHTML = html; $('gsbMsg').className = cls || ''; }
+  async function sendGs() {
+    const k = $('gsbKind').value, v = $('gsbItem').value, n = $('gsbName').value;
+    if (!n) return gsMsg('❌ 请选员工', 'err');
+    const why = $('gsbWhy').value.trim();
+    if (!why) return gsMsg('❌ 请写原因（员工会看到）', 'err');
+    const item = k === '加回' ? '表现好，加回' : (v === 'other' ? $('gsbItem2').value.trim() : gsData.items[v].item);
+    if (!item) return gsMsg('❌ 请打项目', 'err');
+    const pts = Number($('gsbPts').value), test = $('gsbTest').checked;
+    const sure = await askYes((test ? '🧪 测试\n' : '') + n + '\n' +
+      (k === '警告' ? '⚠️ 警告（不扣分）' : k + ' ' + pts + ' 分') + '\n原因：' + why.slice(0, 60));
+    if (!sure) return;
+    gsMsg('⏳ 正在送出…');
+    $('btnGsGo').disabled = true;
+    try {
+      const r = await callApi('goodscore', { op: 'add', name: n, kind: k, pts: pts, item: item, why: why,
+                                             date: $('gsbDate').value, test: test });
+      if (!r.ok) return gsMsg('❌ ' + esc(r.error), 'err');
+      gsMsg(esc(r.msg), 'ok');
+      $('gsbWhy').value = '';
+      $('gsbItem2').value = '';
+      if (r.init) gsFillBoss(r.init);
+      gsWho();
+    } catch (e) {
+      gsMsg('❌ ' + esc(e.message), 'err');
+    } finally {
+      $('btnGsGo').disabled = false;
+    }
+  }
+  $('btnGs').onclick     = toggleGs;
+  $('btnGsBoss').onclick = toggleGsBoss;
+  $('gsbKind').onchange  = gsKind;
+  $('gsbItem').onchange  = gsItem;
+  $('gsbName').onchange  = gsWho;
+  $('btnGsGo').onclick   = sendGs;
   $('btnAdvGo').onclick = sendAdv;   // ----- 认人成功后显示打卡画面 -----
   function enterApp(r) {
     $('hello').innerHTML = '你好，<b>' + esc(r.name) + '</b>（' + esc(r.role) + '）';
@@ -1469,6 +1628,7 @@
     setupLeave(r);
     setupSwap(r);
         setupAdv(r);
+       setupGs(r); 
     $('locBox').classList.remove('hidden');
   } async function start() {
     if (!tg.initData) {
