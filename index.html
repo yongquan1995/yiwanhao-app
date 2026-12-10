@@ -363,6 +363,8 @@
 
   // ----- 把请求送到 GAS 后台（默认 25 秒没回应就算超时）-----
   async function callApi(action, extra, waitMs) {
+        const key = action + (extra && extra.op ? '/' + extra.op : '');
+    if (PRE[key]) { const p = PRE[key]; delete PRE[key]; return p; }   // App 打开时已经一次拿到了，不用再问后台
     const body = Object.assign({ action: action, initData: tg.initData }, extra || {});
     const ctrl = new AbortController();
     const timer = setTimeout(function () { ctrl.abort(); }, waitMs || 25000);
@@ -1057,7 +1059,7 @@
     $('swD1').value = dayStr(2);
     $('swD2').value = dayStr(2);
     $('swapBox').classList.remove('hidden');
-    loadSwap();                             // 先读一次：有人找我换，就显示红色数字
+        // （有人找我换的红色数字：改在 applyExtras 一起读）
   }
 
   function toggleSwap() {
@@ -1600,8 +1602,37 @@
   $('gsbItem').onchange  = gsItem;
   $('gsbName').onchange  = gsWho;
   $('btnGsGo').onclick   = sendGs;
-  $('btnAdvGo').onclick = sendAdv;   // ----- 认人成功后显示打卡画面 -----
-  function enterApp(r) {
+   // ----- App 打开时一次拿到的资料（callApi 先看这里，有就直接用）-----
+  const PRE = {};
+  function got(p) { return p && p.ok === true ? p : null; }
+
+  // ----- 记住上次的个人资料：下次打开先显示，不用等后台（只用来显示；打卡等全部还是后台检查）-----
+  const PROF_KEY = 'obn_prof_' + ((tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.id) || '');
+  function readProf() {
+    try { const p = JSON.parse(localStorage.getItem(PROF_KEY) || 'null'); return p && p.name ? p : null; }
+    catch (e) { return null; }
+  }
+  function saveProf(r) {
+    try {
+      localStorage.setItem(PROF_KEY, JSON.stringify({ name: r.name, role: r.role, type: r.type,
+        noPunch: !!r.noPunch, helpAfter: r.helpAfter }));
+    } catch (e) {}
+  }
+  function clearProf() { try { localStorage.removeItem(PROF_KEY); } catch (e) {} }
+  function sameProf(a, b) {
+    return a.name === b.name && a.role === b.role && a.type === b.type && !!a.noPunch === !!b.noPunch;
+  }
+  function hideApp() {
+    ['punchRow', 'btnHelp', 'bossBox', 'fixBox', 'teamBox', 'shiftBox', 'myLeaveBox', 'payBox',
+     'leaveBox', 'swapBox', 'advBox', 'gsBox', 'gsBossBox', 'locBox'].forEach(function (id) {
+      $(id).classList.add('hidden');
+    });
+    $('hello').innerHTML = '';
+    $('status').textContent = '';
+  }
+
+  // ----- 认人成功后显示打卡画面（cached = 用上次记住的资料先显示）-----
+  function enterApp(r, cached) {
     $('hello').innerHTML = '你好，<b>' + esc(r.name) + '</b>（' + esc(r.role) + '）';
     helpAfter = r.helpAfter || 3;
     $('btnPhone').classList.add('hidden');
@@ -1609,40 +1640,77 @@
       $('status').textContent = '你是免打卡：照月班表自动算上下班';
       show('你不用打卡 👍<br><small>系统每天会照月班表，自动帮你记上班、下班。</small>');
     } else {
-      setStatus(r.clockedIn, r.inTime);
       $('punchRow').classList.remove('hidden');
-      show('请按下面的按钮打卡');
+      if (cached) {                    // 打卡按钮等后台确认完才可以按
+        $('status').textContent = '⏳ 正在确认打卡状态…';
+        setBusy(true);
+        show('⏳ 连线中…（可以先看下面的资料）');
+      } else {
+        confirmApp(r);
+      }
     }
     $('shiftBox').classList.remove('hidden');
     if (r.role === '老板') {           // 只有老板看得到「待批准」
       $('bossBox').classList.remove('hidden');
-      loadBoss();
       $('fixBox').classList.remove('hidden');
       $('fxDate').value = todayStr();
       $('fxTime').value = nowTime();
-      loadFix();
       $('teamBox').classList.remove('hidden');
     }
     $('myLeaveBox').classList.remove('hidden');
     $('payBox').classList.remove('hidden');
     setupLeave(r);
     setupSwap(r);
-        setupAdv(r);
-       setupGs(r); 
+    setupAdv(r);
+    setupGs(r);
     $('locBox').classList.remove('hidden');
-  } async function start() {
+  }
+
+  // ----- 后台确认完：更新打卡状态、打开打卡按钮 -----
+  function confirmApp(r) {
+    helpAfter = r.helpAfter || 3;
+    if (r.noPunch) return;
+    setStatus(r.clockedIn, r.inTime);
+    setBusy(false);
+    show('请按下面的按钮打卡');
+  }
+
+  // ----- 把一次拿到的资料放好，再让各区块读（没拿到的，各区块自己问后台）-----
+  function applyExtras(x) {
+    x = x && x.ok ? x : {};
+    if (got(x.swapInfo)) PRE['swap/info']    = x.swapInfo;
+    if (got(x.pending))  PRE['pending']      = x.pending;
+    if (got(x.swapBoss)) PRE['swap/boss']    = x.swapBoss;
+    if (got(x.advBoss))  PRE['advance/boss'] = x.advBoss;
+    if (got(x.help))     PRE['helplist']     = x.help;
+    if (!$('swapBox').classList.contains('hidden')) loadSwap();
+    if (!$('bossBox').classList.contains('hidden')) { loadBoss(); loadFix(); }
+  }
+
+  async function start() {
     if (!tg.initData) {
       show('请从 Telegram 的 @yiwanhao_Bot 打开这个 App', 'err');
       return;
     }
+    const cached = readProf();
+    if (cached) enterApp(cached, true);         // 上次的资料：马上显示
+    // 同时去拿其他资料（换班、老板的待批准、求助…），跟认人一起跑
+    const extras = callApi('extras').catch(function () { return {}; });
     try {
       let r = await callApi('whoami');
       if (r.ok && r.registered === undefined) {   // 后台回的不是「认人」的答案（多半刚更新部署）→ 等 1.5 秒再问一次
         await new Promise(function (ok) { setTimeout(ok, 1500); });
         r = await callApi('whoami');
       }
-      if (!r.ok) return show(esc(r.error), 'err');
-      if (r.registered) return enterApp(r);
+      if (!r.ok) { clearProf(); hideApp(); return show(esc(r.error), 'err'); }
+      if (r.registered) {
+        saveProf(r);
+        if (cached && sameProf(cached, r)) confirmApp(r);
+        else { hideApp(); enterApp(r); }
+        applyExtras(await extras);
+        return;
+      }
+      clearProf(); hideApp();
       if (r.registered !== false) return show('后台刚更新，请关掉 App 再打开一次', 'err');
       show('第一次使用，请分享你的电话号码，让系统认出你。');
       $('btnPhone').classList.remove('hidden');
@@ -1658,7 +1726,9 @@
       try {
         const r = await callApi('register', { contact: data.response });
         if (!r.ok) return show(esc(r.error), 'err');
+        saveProf(r);
         enterApp(r);
+        applyExtras({});
       } catch (e) {
         show('连不上后台：' + esc(e.message), 'err');
       }
@@ -1700,7 +1770,7 @@
   $('bossList').onclick   = function (ev) {
     const a = ev.target.closest('a[data-link]');
     if (a) { ev.preventDefault(); tg.openLink(a.dataset.link); return; }
-        const cp = ev.target.closest('button[data-copy]');
+    const cp = ev.target.closest('button[data-copy]');
     if (cp) { copyText(cp.dataset.copy, cp); return; }
     const b = ev.target.closest('button[data-t]');
     if (b) decide(b);
@@ -1728,4 +1798,4 @@
   start();
 </script>
 </body>
-</html>    
+</html>
