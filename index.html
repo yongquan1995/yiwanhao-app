@@ -647,9 +647,10 @@
     try {
       const r = await callApi('pending');
       if (!r.ok) { $('bossList').textContent = r.error; return; }
-      setBossCount(r.leaves.length + r.ots.length);
+      const n0 = r.leaves.length + r.ots.length + (r.earlies ? r.earlies.length : 0);
+      setBossCount(n0);
       renderBoss(r);
-     loadBossSwap(r.leaves.length + r.ots.length).then(loadBossAdv);
+      loadBossSwap(n0).then(loadBossAdv);
     } catch (e) {
       $('bossList').textContent = '读不到资料：' + e.message;
     } finally {
@@ -694,6 +695,21 @@
            (x.note ? '<br>备注：' + esc(x.note) : '') + '</div>' +
            pbtns('ot', x, '不批准') + '</div>';
     });
+
+    // 早退待批准（2026/12/13）
+    const ea = r.earlies || [];
+    h += '<div class="psub">🏃 早退（' + ea.length + '）</div>';
+    if (!ea.length) h += '<div class="lnote">没有待批准的早退</div>';
+    ea.forEach(function (x) {
+      h += '<div class="pitem">' +
+           '<div class="ptitle">' + esc(x.name) + '　早退 ' + esc(x.early) + ' 分钟</div>' +
+           '<div class="pinfo">日期：' + esc(x.date) +
+           '<br>排班：' + esc(x.plan) + '　打卡：' + esc(x.punch) +
+           (x.late > 0 ? '<br>迟到 ' + esc(x.late) + ' 分钟' : '') +
+           (x.note ? '<br>备注：' + esc(x.note) : '') +
+           '<br><small>批准 = 不扣钱、加班照给；不批准 = 先扣加班，不够再扣底薪</small></div>' +
+           pbtns('early', x, '不批准') + '</div>';
+    });
     $('bossList').innerHTML = h;
   }
 
@@ -709,7 +725,7 @@
     if (b.dataset.t === 'swap') return decideSwap(b);
         if (b.dataset.t === 'adv') return decideAdv(b);
     const yes = b.dataset.d === 'yes';
-    const what = b.dataset.t === 'leave' ? '请假' : '加班';
+    const what = b.dataset.t === 'leave' ? '请假' : b.dataset.t === 'early' ? '早退' : '加班';
     const sure = await askYes((yes ? '确定批准 ' : '确定不批准 ') + b.dataset.name + ' 的这笔' + what + '？');
     if (!sure) return;
 
@@ -951,7 +967,7 @@
       x.recs.forEach(function (c) {
         mid += '<br>🕒 ' + esc(c.time) +
                (c.late > 0 ? '　<span class="red">迟到 ' + c.late + '</span>' : '') +
-               (c.early > 0 ? '　<span class="red">早退 ' + c.early + '</span>' : '') +
+               (c.early > 0 ? '　<span class="red">早退 ' + c.early + (c.est ? '（' + esc(c.est) + '）' : '') + '</span>' : '') +
                (c.extra > 0 ? '　加班 ' + c.extra + '（' + esc(c.st || '?') + '）' : '') +
                (c.note ? '<br><span class="tsmall">' + esc(c.note) + '</span>' : '');
       });
