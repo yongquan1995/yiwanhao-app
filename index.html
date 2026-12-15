@@ -338,7 +338,8 @@
   // 班表颜色（跟月班表一样）
   const TAG = { '早': '#fff2b3', '午': '#d4f4d4', '晚': '#cfe6fb', '临': '#e6d9fb',
                 'off': '#e4e4e4', 'wfh': '#c9f1ef', '年假': '#fbd3dc', 'MC': '#fbd3dc',
-                               '无薪': '#fbd3dc', '特别': '#ffd9b0', '秋早': '#e6dcab', '秋特别': '#d6c579' };
+                '无薪': '#fbd3dc', '特别': '#ffd9b0', '秋早': '#e6dcab', '秋特别': '#d6c579',
+                '后厨': '#fce5cd', '秋后厨': '#f9cb9c' };   // 后厨颜色跟月班表一样（2026/12/16）
 
   // 防止名字等文字被当成网页程序码
   function esc(s) {
@@ -641,18 +642,22 @@
     $('bossCount').classList.toggle('hidden', !(n > 0));
   }
 
+  // 待批准：同时有两次载入时（App 刚打开 + 马上按「打开」），只用最新那一次，换班 / 预支不会出现两次（2026/12/16）
+  let bossSeq = 0;
   async function loadBoss() {
+    const my = ++bossSeq;
     $('bossList').textContent = '载入中…';
     $('btnBoss').disabled = true;
     try {
       const r = await callApi('pending');
+      if (my !== bossSeq) return;                       // 已经有更新的一次载入，这次的结果不要
       if (!r.ok) { $('bossList').textContent = r.error; return; }
       const n0 = r.leaves.length + r.ots.length + (r.earlies ? r.earlies.length : 0);
       setBossCount(n0);
       renderBoss(r);
-      loadBossSwap(n0).then(loadBossAdv);
+      loadBossSwap(n0, my).then(function (n) { return loadBossAdv(n, my); });
     } catch (e) {
-      $('bossList').textContent = '读不到资料：' + e.message;
+      if (my === bossSeq) $('bossList').textContent = '读不到资料：' + e.message;
     } finally {
       $('btnBoss').disabled = false;
     }
@@ -710,6 +715,7 @@
            '<br><small>批准 = 不扣钱、加班照给；不批准 = 先扣加班，不够再扣底薪</small></div>' +
            pbtns('early', x, '不批准') + '</div>';
     });
+    h += '<div id="bossSwapBox"></div><div id="bossAdvBox"></div>';   // 换班、预支固定放这里
     $('bossList').innerHTML = h;
   }
 
@@ -1223,18 +1229,19 @@
     return h;
   }
 
-   async function loadBossSwap(n) {
-    const box = document.createElement('div');
+   async function loadBossSwap(n, my) {
+    const box = $('bossSwapBox');
+    if (!box) return n;
     box.innerHTML = '<div class="psub">🔁 换班</div><div class="lnote">载入中…</div>';
-    $('bossList').appendChild(box);
     try {
       const s = await callApi('swap', { op: 'boss' });
+      if (my !== bossSeq) return n;
       if (!s.ok) throw new Error(s.error);
       setBossCount(n + s.swaps.length);
       box.innerHTML = renderBossSwap(s.swaps);
       return n + s.swaps.length;
     } catch (e) {
-      box.innerHTML = '<div class="psub">🔁 换班</div><div class="err">读不到：' + esc(e.message) + '</div>';
+      if (my === bossSeq) box.innerHTML = '<div class="psub">🔁 换班</div><div class="err">读不到：' + esc(e.message) + '</div>';
       return n;
     }
   } async function decideSwap(b) {
@@ -1425,18 +1432,19 @@
     return h;
   }
 
-  async function loadBossAdv(n) {
-    const box = document.createElement('div');
+  async function loadBossAdv(n, my) {
+    const box = $('bossAdvBox');
+    if (!box) return;
     box.innerHTML = '<div class="psub">💸 预支</div><div class="lnote">载入中…</div>';
-    $('bossList').appendChild(box);
     try {
       const s = await callApi('advance', { op: 'boss' });
+      if (my !== bossSeq) return;
       if (!s.ok) throw new Error(s.error);
       setBossCount(n + s.list.length);
       box.innerHTML = '<div class="psub">💸 预支工资（' + s.list.length + '）</div>' +
         (s.list.length ? s.list.map(renderBossAdvItem).join('') : '<div class="lnote">没有要处理的预支</div>');
     } catch (e) {
-      box.innerHTML = '<div class="psub">💸 预支</div><div class="err">读不到：' + esc(e.message) + '</div>';
+      if (my === bossSeq) box.innerHTML = '<div class="psub">💸 预支</div><div class="err">读不到：' + esc(e.message) + '</div>';
     }
   }
 
