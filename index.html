@@ -1231,7 +1231,7 @@
 
    async function loadBossSwap(n, my) {
     const box = $('bossSwapBox');
-    if (!box) return n;
+        if (!box || my !== bossSeq) return n;
     box.innerHTML = '<div class="psub">🔁 换班</div><div class="lnote">载入中…</div>';
     try {
       const s = await callApi('swap', { op: 'boss' });
@@ -1434,7 +1434,7 @@
 
   async function loadBossAdv(n, my) {
     const box = $('bossAdvBox');
-    if (!box) return;
+       if (!box || my !== bossSeq) return;
     box.innerHTML = '<div class="psub">💸 预支</div><div class="lnote">载入中…</div>';
     try {
       const s = await callApi('advance', { op: 'boss' });
